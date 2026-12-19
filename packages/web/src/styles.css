@@ -347,3 +347,73 @@ input, textarea {
   padding-top: 12px;
   margin-top: 24px;
 }
+
+/* File viewer: plain text and code with line numbers. */
+.code-view {
+  overflow-x: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.code-view table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.code-view .line-number {
+  color: var(--muted);
+  text-align: right;
+  padding: 0 12px 0 0;
+  user-select: none;
+  vertical-align: top;
+  width: 1%;
+  white-space: nowrap;
+}
+
+.code-view .line-text {
+  white-space: pre;
+}
+
+.markdown-view {
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.markdown-view img {
+  max-width: 100%;
+}
+
+.markdown-view pre {
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 12px;
+  overflow-x: auto;
+}
+
+.markdown-view table {
+  border-collapse: collapse;
+}
+
+.markdown-view th,
+.markdown-view td {
+  border: 1px solid var(--border);
+  padding: 4px 10px;
+}
+
+.media-view {
+  text-align: center;
+}
+
+.media-view img,
+.media-view video {
+  max-width: 100%;
+  max-height: 80vh;
+}
+
+.pdf-view {
+  width: 100%;
+  height: 80vh;
+  border: none;
+}

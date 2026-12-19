@@ -75,18 +75,19 @@ export function RepoListPage() {
           <p style={{ color: "var(--muted)", fontSize: 13 }}>…or push an existing repository from the command line</p>
           <pre className="clone-cmd">
 {`git remote add origin ${justCreated.cloneUrl}
-git branch -M main
-git push -u origin main`}
+git branch -M master
+git push -u origin master`}
           </pre>
 
           <p style={{ color: "var(--muted)", fontSize: 13 }}>…or create a new repository on the command line</p>
           <pre className="clone-cmd">
-{`git init
-git add .
+{`echo "# ${justCreated.name}" >> README.md
+git init
+git add README.md
 git commit -m "first commit"
-git branch -M main
+git branch -M master
 git remote add origin ${justCreated.cloneUrl}
-git push -u origin main`}
+git push -u origin master`}
           </pre>
         </div>
       )}

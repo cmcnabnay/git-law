@@ -22,7 +22,31 @@ import { isOwner, requireOwner, requireUser } from "../auth.js";
 const CONTENT_TYPES: Record<string, string> = {
   ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   ".doc": "application/msword",
+  ".pdf": "application/pdf",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".avif": "image/avif",
+  ".bmp": "image/bmp",
+  ".ico": "image/x-icon",
+  ".svg": "image/svg+xml",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".ogg": "audio/ogg",
+  ".m4a": "audio/mp4",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".mov": "video/quicktime",
 };
+
+// Shown in the browser as these types when viewed inline; anything else
+// (HTML included) is sent as plain text, so a pushed file is only ever
+// displayed, never run as part of the site.
+const INLINE_TYPES = new Set(
+  Object.values(CONTENT_TYPES).filter((t) => /^(image|audio|video)\//.test(t) || t === "application/pdf")
+);
 
 function contentTypeFor(filePath: string): string {
   const ext = path.extname(filePath).toLowerCase();
@@ -133,8 +157,23 @@ reposRouter.get("/:repoId/blob", (req, res) => {
   if (!rev || !filePath) return res.status(400).json({ error: "rev and path are required" });
   try {
     const buf = readBlob(repo.bare_path, rev, filePath);
-    res.setHeader("Content-Type", contentTypeFor(filePath));
-    res.setHeader("Content-Disposition", `attachment; filename="${path.basename(filePath)}"`);
+    const type = contentTypeFor(filePath);
+    const filename = encodeURIComponent(path.basename(filePath));
+    // Anyone can push to a repo, so a file's bytes are untrusted: never let
+    // the browser guess a type, and run any document (an SVG, say) opened
+    // directly in a sandbox with no scripts and no access to the site.
+    // PDFs are the exception: Chrome refuses to show a sandboxed PDF.
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    if (req.query.inline === "1") {
+      const inlineType = INLINE_TYPES.has(type) ? type : "text/plain; charset=utf-8";
+      res.setHeader("Content-Type", inlineType);
+      res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${filename}`);
+      if (inlineType !== "application/pdf") res.setHeader("Content-Security-Policy", "sandbox");
+    } else {
+      res.setHeader("Content-Type", type);
+      res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${filename}`);
+      res.setHeader("Content-Security-Policy", "sandbox");
+    }
     res.send(buf);
   } catch (err) {
     res.status(404).json({ error: `could not read ${filePath} at ${rev}: ${(err as Error).message}` });

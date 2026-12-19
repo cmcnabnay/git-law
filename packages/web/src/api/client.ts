@@ -137,4 +137,7 @@ export const api = {
     }),
   blobUrl: (repoId: string, rev: string, path: string) =>
     `/api/repos/${repoId}/blob?rev=${encodeURIComponent(rev)}&path=${encodeURIComponent(path)}`,
+  /** The same file, sent for showing in the page rather than downloading. */
+  inlineBlobUrl: (repoId: string, rev: string, path: string) =>
+    `/api/repos/${repoId}/blob?rev=${encodeURIComponent(rev)}&path=${encodeURIComponent(path)}&inline=1`,
 };
