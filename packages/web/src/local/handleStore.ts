@@ -35,17 +35,29 @@ async function withStore<T>(mode: IDBTransactionMode, fn: (store: IDBObjectStore
   }
 }
 
-export async function saveDirHandle(repoId: string, handle: FileSystemDirectoryHandle): Promise<void> {
-  await withStore("readwrite", (store) => store.put(handle, repoId));
+// Each link belongs to one Git Law account: the key is the account's id and
+// the repo's id, so two people signing in on the same browser each see only
+// the folder they linked. (Older versions keyed by repo id alone; such a
+// link is handed to the first account that opens the repo, then removed.)
+const linkKey = (userId: string, repoId: string) => `${userId}/${repoId}`;
+
+export async function saveDirHandle(userId: string, repoId: string, handle: FileSystemDirectoryHandle): Promise<void> {
+  await withStore("readwrite", (store) => store.put(handle, linkKey(userId, repoId)));
 }
 
-export async function loadDirHandle(repoId: string): Promise<FileSystemDirectoryHandle | null> {
-  const handle = await withStore<FileSystemDirectoryHandle | undefined>("readonly", (store) => store.get(repoId));
-  return handle ?? null;
-}
-
-export async function clearDirHandle(repoId: string): Promise<void> {
+export async function loadDirHandle(userId: string, repoId: string): Promise<FileSystemDirectoryHandle | null> {
+  const key = linkKey(userId, repoId);
+  const handle = await withStore<FileSystemDirectoryHandle | undefined>("readonly", (store) => store.get(key));
+  if (handle) return handle;
+  const legacy = await withStore<FileSystemDirectoryHandle | undefined>("readonly", (store) => store.get(repoId));
+  if (!legacy) return null;
+  await saveDirHandle(userId, repoId, legacy);
   await withStore("readwrite", (store) => store.delete(repoId));
+  return legacy;
+}
+
+export async function clearDirHandle(userId: string, repoId: string): Promise<void> {
+  await withStore("readwrite", (store) => store.delete(linkKey(userId, repoId)));
 }
 
 export async function queryReadWritePermission(handle: FileSystemDirectoryHandle): Promise<PermissionState> {
@@ -60,14 +72,20 @@ export async function requestReadWritePermission(handle: FileSystemDirectoryHand
 
 // Chrome refuses web pages access to a repo's .git/config (it controls
 // commands git runs automatically). The Local tab's own copy of those
-// settings lives here instead, one per repo, next to its folder handle.
-const configKey = (repoId: string) => `git-config:${repoId}`;
+// settings lives here instead, one per account and repo, next to the link.
+const configKey = (userId: string, repoId: string) => `git-config:${linkKey(userId, repoId)}`;
+const legacyConfigKey = (repoId: string) => `git-config:${repoId}`;
 
-export async function loadStoredGitConfig(repoId: string): Promise<string | null> {
-  const text = await withStore<string | undefined>("readonly", (store) => store.get(configKey(repoId)));
-  return text ?? null;
+export async function loadStoredGitConfig(userId: string, repoId: string): Promise<string | null> {
+  const text = await withStore<string | undefined>("readonly", (store) => store.get(configKey(userId, repoId)));
+  if (text !== undefined) return text;
+  const legacy = await withStore<string | undefined>("readonly", (store) => store.get(legacyConfigKey(repoId)));
+  if (legacy === undefined) return null;
+  await saveStoredGitConfig(userId, repoId, legacy);
+  await withStore("readwrite", (store) => store.delete(legacyConfigKey(repoId)));
+  return legacy;
 }
 
-export async function saveStoredGitConfig(repoId: string, text: string): Promise<void> {
-  await withStore("readwrite", (store) => store.put(text, configKey(repoId)));
+export async function saveStoredGitConfig(userId: string, repoId: string, text: string): Promise<void> {
+  await withStore("readwrite", (store) => store.put(text, configKey(userId, repoId)));
 }

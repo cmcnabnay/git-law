@@ -17,6 +17,9 @@ import { loadStoredGitConfig, saveStoredGitConfig } from "./handleStore.js";
 export interface FsaRepo {
   id: string;
   cloneUrl: string;
+  /** The signed-in account the folder is linked for: its stand-in
+   * .git/config is kept per account. */
+  userId: string;
 }
 
 const GIT_CONFIG_PATH = ".git/config";
@@ -136,7 +139,7 @@ export class FsaFs {
 
   private async readStandInConfig(): Promise<string> {
     const repo = this.repo!;
-    const stored = await loadStoredGitConfig(repo.id);
+    const stored = await loadStoredGitConfig(repo.userId, repo.id);
     return withCurrentOrigin(stored ?? defaultGitConfig(repo.cloneUrl), repo.cloneUrl);
   }
 
@@ -202,7 +205,7 @@ export class FsaFs {
       } catch (err) {
         if (!(this.isStandInConfig(filepath) && isSecurityError(err))) throw err;
         const text = typeof data === "string" ? data : new TextDecoder().decode(data);
-        await saveStoredGitConfig(this.repo!.id, text);
+        await saveStoredGitConfig(this.repo!.userId, this.repo!.id, text);
         return;
       }
       const writable = await handle.createWritable();
@@ -292,4 +295,9 @@ export class FsaFs {
       throw withPath(err, filepath);
     }
   }
+}
+
+/** The FsaFs settings for `repo` as linked by `userId`. */
+export function fsaRepo(repo: { id: string; cloneUrl: string }, userId: string): FsaRepo {
+  return { id: repo.id, cloneUrl: repo.cloneUrl, userId };
 }

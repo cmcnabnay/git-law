@@ -6,7 +6,7 @@ import { useAuth } from "../context/auth.js";
 import { formatBytes, timeAgo } from "../format.js";
 import { LocalPanel } from "../components/LocalPanel.js";
 import { CollaboratorsCard } from "../components/CollaboratorsCard.js";
-import { FsaFs } from "../local/fsaFs.js";
+import { FsaFs, fsaRepo } from "../local/fsaFs.js";
 import { saveDirHandle } from "../local/handleStore.js";
 import { cloneRepo, syncFromRemote } from "../local/localGit.js";
 
@@ -45,6 +45,7 @@ function FileRow({ repo, refName, entry }: { repo: Repo; refName: string; entry:
 }
 
 function ClonePopover({ repo, onClose, onCloned }: { repo: Repo; onClose: () => void; onCloned: () => void }) {
+  const { user } = useAuth();
   const [copied, setCopied] = useState(false);
   const [cloning, setCloning] = useState(false);
   const [cloneError, setCloneError] = useState<string | null>(null);
@@ -71,6 +72,7 @@ function ClonePopover({ repo, onClose, onCloned }: { repo: Repo; onClose: () => 
   }
 
   async function handleCloneFromBrowser() {
+    if (!user) return;
     setCloneError(null);
     let parent: FileSystemDirectoryHandle;
     try {
@@ -89,10 +91,10 @@ function ClonePopover({ repo, onClose, onCloned }: { repo: Repo; onClose: () => 
     );
     try {
       const sub = await parent.getDirectoryHandle(repo.name, { create: true });
-      const fs = new FsaFs(sub, repo);
+      const fs = new FsaFs(sub, fsaRepo(repo, user.id));
       await cloneRepo(fs, cloneUrl);
       await syncFromRemote(fs); // local branch for every remote branch besides the default, same as the command-line version above
-      await saveDirHandle(repo.id, sub);
+      await saveDirHandle(user.id, repo.id, sub);
       onCloned();
     } catch (e: any) {
       if (!existed) await parent.removeEntry(repo.name, { recursive: true }).catch(() => {});
@@ -132,9 +134,15 @@ function ClonePopover({ repo, onClose, onCloned }: { repo: Repo; onClose: () => 
               <span className="mono">{repo.name}</span> subfolder there, checks out every branch, and links it in
               the Local tab. Newer versions of Chrome don't allow this; if yours doesn't, use the command above.
             </p>
-            <button onClick={handleCloneFromBrowser} disabled={cloning}>
-              {cloning ? "Cloning…" : "Choose folder & clone"}
-            </button>
+            {user ? (
+              <button onClick={handleCloneFromBrowser} disabled={cloning}>
+                {cloning ? "Cloning…" : "Choose folder & clone"}
+              </button>
+            ) : (
+              <p style={{ color: "var(--muted)", fontSize: 12, margin: 0 }}>
+                Sign in to clone from the browser: the folder is linked to your account.
+              </p>
+            )}
             {cloneError && <p style={{ color: "var(--danger)", fontSize: 12 }}>{cloneError}</p>}
             {gitBlocked && (
               <div style={{ fontSize: 12, marginTop: 8 }}>

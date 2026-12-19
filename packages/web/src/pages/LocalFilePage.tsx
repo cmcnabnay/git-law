@@ -4,7 +4,7 @@ import { api, type PullRequest, type Repo } from "../api/client.js";
 import { useSetRepoHeaderName } from "../context/repoHeader.js";
 import { timeAgo } from "../format.js";
 import { useAuth } from "../context/auth.js";
-import { FsaFs } from "../local/fsaFs.js";
+import { FsaFs, fsaRepo } from "../local/fsaFs.js";
 import { loadDirHandle, queryReadWritePermission, requestReadWritePermission } from "../local/handleStore.js";
 import {
   addAndCommit,
@@ -33,7 +33,7 @@ import { saveEditsToDocx, type EditorContent } from "@gitlaw/core/src/diff/docxP
  * pop-up for the commit message) and, on the last-commit bar, Push.
  */
 
-type Access = "checking" | "unlinked" | "needs-permission" | "ready";
+type Access = "checking" | "signed-out" | "unlinked" | "needs-permission" | "ready";
 
 /** Turns the server's push refusals into something actionable. */
 function pushErrorMessage(err: any, branch: string): string {
@@ -98,7 +98,8 @@ export function LocalFilePage() {
     api.getRepo(repoId).then(setRepo).catch((e) => setError(e.message));
   }, [repoId]);
 
-  const fsFor = useCallback((h: FileSystemDirectoryHandle) => new FsaFs(h, repo!), [repo]);
+  const userId = user?.id ?? null;
+  const fsFor = useCallback((h: FileSystemDirectoryHandle) => new FsaFs(h, fsaRepo(repo!, userId!)), [repo, userId]);
 
   /** Re-reads the branch, what's changed, and this file's bytes. */
   const refresh = useCallback(
@@ -129,11 +130,15 @@ export function LocalFilePage() {
     [repo, path, fsFor]
   );
 
+  // The linked folder belongs to the signed-in account (see handleStore).
   useEffect(() => {
-    if (!repo) return;
+    if (!repo || user === undefined) return;
+    setHandle(null);
+    if (!userId) return setAccess("signed-out");
+    setAccess("checking");
     let cancelled = false;
     (async () => {
-      const stored = await loadDirHandle(repo.id);
+      const stored = await loadDirHandle(userId, repo.id);
       if (cancelled) return;
       if (!stored) return setAccess("unlinked");
       setHandle(stored);
@@ -143,7 +148,7 @@ export function LocalFilePage() {
     return () => {
       cancelled = true;
     };
-  }, [repo]);
+  }, [repo, user, userId]);
 
   useEffect(() => {
     if (access !== "ready" || !handle || !repo) return;
@@ -296,13 +301,28 @@ export function LocalFilePage() {
     );
   }
 
+  if (access === "signed-out") {
+    const next = encodeURIComponent(`/repos/${repoId}/local?path=${encodeURIComponent(path)}`);
+    return (
+      <div>
+        {back}
+        <div className="card">
+          <p style={{ marginTop: 0 }}>Sign in to open files from your local clone: the linked folder belongs to your account.</p>
+          <Link to={`/login?next=${next}`}>
+            <button className="primary">Sign in</button>
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   if (access === "unlinked") {
     return (
       <div>
         {back}
         <div className="card">
           <p style={{ margin: 0 }}>
-            No local folder is linked to this repo in this browser. Link one from the{" "}
+            You haven't linked a local folder to this repo in this browser. Link one from the{" "}
             <Link to={backHref}>Local tab</Link>.
           </p>
         </div>

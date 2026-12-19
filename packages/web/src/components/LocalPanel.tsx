@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import type { Repo } from "../api/client.js";
+import { Link, useLocation } from "react-router-dom";
+import type { Repo, User } from "../api/client.js";
 import { formatBytes } from "../format.js";
-import { FsaFs } from "../local/fsaFs.js";
+import { FsaFs, fsaRepo } from "../local/fsaFs.js";
 import { useAuth } from "../context/auth.js";
 import {
   saveDirHandle,
@@ -33,8 +33,30 @@ type Phase = "checking" | "no-handle" | "needs-permission" | "not-a-repo" | "rea
 
 const SUPPORTED = typeof window !== "undefined" && "showDirectoryPicker" in window;
 
+/** The link to a local folder belongs to the signed-in account, so the
+ * Local tab asks for one first. Switching accounts remounts the panel. */
 export function LocalPanel({ repo }: { repo: Repo }) {
   const { user } = useAuth();
+  const location = useLocation();
+  if (user === undefined) return <p>Loading...</p>;
+  if (!user) {
+    const next = encodeURIComponent(location.pathname + location.search);
+    return (
+      <div className="card">
+        <h3 style={{ marginTop: 0 }}>Sign in to use a local clone</h3>
+        <p style={{ color: "var(--muted)", fontSize: 13 }}>
+          The folder you link here is saved for your account, so other people using this browser don't see it.
+        </p>
+        <Link to={`/login?next=${next}`}>
+          <button className="primary">Sign in</button>
+        </Link>
+      </div>
+    );
+  }
+  return <LinkedLocalPanel key={user.id} repo={repo} user={user} />;
+}
+
+function LinkedLocalPanel({ repo, user }: { repo: Repo; user: User }) {
   const [phase, setPhase] = useState<Phase>("checking");
   const [handle, setHandle] = useState<FileSystemDirectoryHandle | null>(null);
   const [permission, setPermission] = useState<PermissionState | null>(null);
@@ -55,7 +77,7 @@ export function LocalPanel({ repo }: { repo: Repo }) {
 
   async function init() {
     setError(null);
-    const stored = await loadDirHandle(repo.id);
+    const stored = await loadDirHandle(user.id, repo.id);
     if (!stored) {
       setPhase("no-handle");
       return;
@@ -90,7 +112,7 @@ export function LocalPanel({ repo }: { repo: Repo }) {
   async function refreshStatus(dirHandle: FileSystemDirectoryHandle) {
     setError(null);
     try {
-      const fs = new FsaFs(dirHandle, repo);
+      const fs = new FsaFs(dirHandle, fsaRepo(repo, user.id));
       const [s, changed] = await Promise.all([getStatus(fs), getChangedFiles(fs)]);
       setStatus(s);
       setChanges(changed);
@@ -119,7 +141,7 @@ export function LocalPanel({ repo }: { repo: Repo }) {
     setError(null);
     try {
       const picked = await window.showDirectoryPicker({ mode: "readwrite" });
-      await saveDirHandle(repo.id, picked);
+      await saveDirHandle(user.id, repo.id, picked);
       setHandle(picked);
       setPermission("granted");
       await afterGranted(picked);
@@ -142,7 +164,7 @@ export function LocalPanel({ repo }: { repo: Repo }) {
   }
 
   async function handleForget() {
-    await clearDirHandle(repo.id);
+    await clearDirHandle(user.id, repo.id);
     setHandle(null);
     setPermission(null);
     setStatus(null);
@@ -155,7 +177,7 @@ export function LocalPanel({ repo }: { repo: Repo }) {
     setBusy("checkout");
     setError(null);
     try {
-      const fs = new FsaFs(handle, repo);
+      const fs = new FsaFs(handle, fsaRepo(repo, user.id));
       await checkoutBranch(fs, branch);
       await refreshStatus(handle);
     } catch (e: any) {
@@ -171,8 +193,8 @@ export function LocalPanel({ repo }: { repo: Repo }) {
     setError(null);
     setSyncMsg(null);
     try {
-      const fs = new FsaFs(handle, repo);
-      const r = await syncFromRemote(fs, user?.display_name);
+      const fs = new FsaFs(handle, fsaRepo(repo, user.id));
+      const r = await syncFromRemote(fs, user.display_name);
       const list = (names: string[]) => names.join(", ");
       const parts: string[] = [];
       if (r.updated.length) parts.push(`Pulled the latest commits into ${list(r.updated)}.`);
@@ -199,7 +221,7 @@ export function LocalPanel({ repo }: { repo: Repo }) {
     setBusy("branch");
     setError(null);
     try {
-      const fs = new FsaFs(handle, repo);
+      const fs = new FsaFs(handle, fsaRepo(repo, user.id));
       await createBranch(fs, newBranchName.trim(), newBranchFrom);
       setNewBranchName("");
       setShowCreateBranch(false);
@@ -236,7 +258,7 @@ export function LocalPanel({ repo }: { repo: Repo }) {
         <p style={{ color: "var(--muted)", fontSize: 13 }}>
           Choose the folder on this machine where you've cloned this repo. Everything below then runs against that
           real folder — real commits, real branches, real pushes — using your browser's own file access, no install
-          required.
+          required. The link is saved for your account (<strong>{user.username}</strong>) in this browser.
         </p>
         <button className="primary" onClick={handleChooseFolder}>
           Choose folder…
