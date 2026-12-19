@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, type PullRequest, type Repo } from "../api/client.js";
 import { formatBytes } from "../format.js";
 import { FsaFs } from "../local/fsaFs.js";
+import { useAuth } from "../context/auth.js";
 import {
   saveDirHandle,
   loadDirHandle,
@@ -18,8 +19,6 @@ import {
   syncFromRemote,
   createBranch,
   listWorkingFiles,
-  getGitIdentity,
-  setGitIdentity,
   type LocalStatus,
   type LocalFileEntry,
 } from "../local/localGit.js";
@@ -33,15 +32,11 @@ import { RedlineEditor } from "./RedlineEditor.js";
 
 type Phase = "checking" | "no-handle" | "needs-permission" | "not-a-repo" | "ready";
 
-// Prototype-only stand-in identity: the Local tab has no login, so there's
-// no real per-person identity to ask for. Silently written into a folder's
-// .git/config the first time it's missing, so isomorphic-git's commit
-// never throws — see getGitIdentity/setGitIdentity in local/localGit.ts.
-const PLACEHOLDER_IDENTITY = { name: "Git Law user", email: "local@git-law.local" };
 
 const SUPPORTED = typeof window !== "undefined" && "showDirectoryPicker" in window;
 
 export function LocalPanel({ repo, onPushed }: { repo: Repo; onPushed?: () => void }) {
+  const { user } = useAuth();
   const [phase, setPhase] = useState<Phase>("checking");
   const [handle, setHandle] = useState<FileSystemDirectoryHandle | null>(null);
   const [permission, setPermission] = useState<PermissionState | null>(null);
@@ -104,11 +99,8 @@ export function LocalPanel({ repo, onPushed }: { repo: Repo; onPushed?: () => vo
       setPhase("not-a-repo");
       return;
     }
-    const fs = new FsaFs(dirHandle, repo);
-    const identity = await getGitIdentity(fs);
-    if (!identity.name || !identity.email) {
-      await setGitIdentity(fs, PLACEHOLDER_IDENTITY);
-    }
+    // No identity is written here: commits pick their author when they're
+    // made (see addAndCommitAll), using the signed-in account's name.
     setPhase("ready");
     await refreshStatus(dirHandle);
   }
@@ -199,7 +191,7 @@ export function LocalPanel({ repo, onPushed }: { repo: Repo; onPushed?: () => vo
     setError(null);
     try {
       const fs = new FsaFs(handle, repo);
-      await addAndCommitAll(fs, commitMessage.trim());
+      await addAndCommitAll(fs, commitMessage.trim(), user?.display_name);
       setCommitMessage("");
       await refreshStatus(handle);
     } catch (e: any) {

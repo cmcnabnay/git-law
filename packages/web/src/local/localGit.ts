@@ -99,11 +99,18 @@ export async function checkoutBranch(fs: FsaFs, branch: string): Promise<void> {
   await git.checkout({ fs, dir: DIR, ref: branch, force: false });
 }
 
+/** Used for commits when the repo has no `user.name`/`user.email` set. */
+export const PLACEHOLDER_IDENTITY: GitIdentity = { name: "Git Law user", email: "local@git-law.local" };
+
 /** `git add -A && git commit -m <message>` on whatever branch is currently
- * checked out. Author/committer come from `user.name`/`user.email` in the
- * repo's real `.git/config`, exactly like the terminal would use. Throws
- * instead of committing when there's nothing staged. */
-export async function addAndCommitAll(fs: FsaFs, message: string): Promise<{ sha: string }> {
+ * checked out. Throws instead of committing when there's nothing staged.
+ *
+ * The author is passed explicitly rather than left for isomorphic-git to
+ * look up, because the settings it would read may be the browser's
+ * stand-in for .git/config (Chrome refuses the real one): the repo's
+ * `user.name`/`user.email` if set, else `fallbackName` (the signed-in Git
+ * Law account), else a placeholder. */
+export async function addAndCommitAll(fs: FsaFs, message: string, fallbackName?: string): Promise<{ sha: string }> {
   const matrix = await git.statusMatrix({ fs, dir: DIR });
   let changed = false;
   for (const [filepath, head, workdir, stage] of matrix) {
@@ -118,7 +125,17 @@ export async function addAndCommitAll(fs: FsaFs, message: string): Promise<{ sha
   if (!changed) {
     throw new Error("Nothing to commit — working tree is clean.");
   }
-  const sha = await git.commit({ fs, dir: DIR, message });
+  let configured = await getGitIdentity(fs).catch(() => ({ name: "", email: "" }));
+  // Older versions of the Local tab wrote the placeholder into the config
+  // when linking a folder; treat that as not set.
+  if (configured.name === PLACEHOLDER_IDENTITY.name && configured.email === PLACEHOLDER_IDENTITY.email) {
+    configured = { name: "", email: "" };
+  }
+  const author = {
+    name: configured.name || fallbackName || PLACEHOLDER_IDENTITY.name,
+    email: configured.email || PLACEHOLDER_IDENTITY.email,
+  };
+  const sha = await git.commit({ fs, dir: DIR, message, author, committer: author });
   return { sha };
 }
 
