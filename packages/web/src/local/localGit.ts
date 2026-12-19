@@ -140,11 +140,19 @@ export async function addAndCommitAll(fs: FsaFs, message: string, fallbackName?:
 }
 
 /** `git push -u origin <branch>` — pushes, then records the same
- * upstream-tracking config a real `-u` push would. */
-export async function pushBranch(fs: FsaFs, branch: string): Promise<void> {
+ * upstream-tracking config a real `-u` push would. Returns false, without
+ * contacting the server, when the branch has nothing the remote doesn't
+ * already have (as far as the last fetch or push knows). */
+export async function pushBranch(fs: FsaFs, branch: string): Promise<boolean> {
+  const [local, remote] = await Promise.all([
+    git.resolveRef({ fs, dir: DIR, ref: `refs/heads/${branch}` }),
+    git.resolveRef({ fs, dir: DIR, ref: `refs/remotes/origin/${branch}` }).catch(() => null),
+  ]);
+  if (local === remote) return false;
   await git.push({ fs, http, dir: DIR, remote: "origin", ref: branch });
   await git.setConfig({ fs, dir: DIR, path: `branch.${branch}.remote`, value: "origin" });
   await git.setConfig({ fs, dir: DIR, path: `branch.${branch}.merge`, value: `refs/heads/${branch}` });
+  return true;
 }
 
 export async function fetchOrigin(fs: FsaFs): Promise<void> {

@@ -205,9 +205,15 @@ export function LocalPanel({ repo, onPushed }: { repo: Repo; onPushed?: () => vo
     if (!handle || !status?.currentBranch) return;
     setBusy("push");
     setError(null);
+    setSyncMsg(null);
     try {
       const fs = new FsaFs(handle, repo);
-      await pushBranch(fs, status.currentBranch);
+      const pushed = await pushBranch(fs, status.currentBranch);
+      setSyncMsg(
+        pushed
+          ? `Pushed ${status.currentBranch}.`
+          : `Nothing to push: ${status.currentBranch} has no commits the remote doesn't already have. Use Add & Commit first.`
+      );
       await refreshStatus(handle);
       onPushed?.();
     } catch (e: any) {
