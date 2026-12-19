@@ -29,6 +29,15 @@ CREATE TABLE IF NOT EXISTS sessions (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- People the owner has added to a repo. Like the owner they can push to
+-- the default branch and approve pull requests; settings stay owner-only.
+CREATE TABLE IF NOT EXISTS repo_collaborators (
+  repo_id    TEXT NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (repo_id, user_id)
+);
+
 CREATE TABLE IF NOT EXISTS pull_requests (
   id            TEXT PRIMARY KEY,
   repo_id       TEXT NOT NULL REFERENCES repos(id) ON DELETE CASCADE,

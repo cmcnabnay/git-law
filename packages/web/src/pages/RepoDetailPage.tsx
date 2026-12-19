@@ -5,6 +5,7 @@ import { useSetRepoHeaderName } from "../context/repoHeader.js";
 import { useAuth } from "../context/auth.js";
 import { formatBytes, timeAgo } from "../format.js";
 import { LocalPanel } from "../components/LocalPanel.js";
+import { CollaboratorsCard } from "../components/CollaboratorsCard.js";
 import { FsaFs } from "../local/fsaFs.js";
 import { saveDirHandle } from "../local/handleStore.js";
 import { cloneRepo, syncFromRemote } from "../local/localGit.js";
@@ -311,6 +312,8 @@ export function RepoDetailPage() {
             <h3 style={{ marginTop: 0 }}>Owner</h3>
             <input readOnly value={repo.owner ? `${repo.owner.display_name} (${repo.owner.username})` : ""} />
           </div>
+
+          <CollaboratorsCard repo={repo} />
 
           <div className="card danger-zone">
             <h3 style={{ marginTop: 0, color: "var(--danger)" }}>Danger zone</h3>

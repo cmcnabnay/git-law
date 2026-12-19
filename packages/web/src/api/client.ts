@@ -6,9 +6,16 @@ export interface Repo {
   owner: { username: string; display_name: string } | null;
   /** True when the signed-in account owns this repo. */
   isOwner: boolean;
+  /** Owner or collaborator: may push to the default branch and approve PRs. */
+  canPush: boolean;
   openPrCount?: number;
   branches?: BranchInfo[];
   cloneUrl: string;
+}
+
+export interface Collaborator {
+  username: string;
+  display_name: string;
 }
 
 export interface User {
@@ -101,6 +108,11 @@ export const api = {
     request<{ user: User }>("/auth/signup", { method: "POST", body: JSON.stringify(input) }),
   logout: () => request<{ ok: true }>("/auth/logout", { method: "POST" }),
   listRepos: () => request<Repo[]>("/repos"),
+  listCollaborators: (repoId: string) => request<Collaborator[]>(`/repos/${repoId}/collaborators`),
+  addCollaborator: (repoId: string, username: string) =>
+    request<Collaborator>(`/repos/${repoId}/collaborators`, { method: "POST", body: JSON.stringify({ username }) }),
+  removeCollaborator: (repoId: string, username: string) =>
+    request<{ ok: true }>(`/repos/${repoId}/collaborators/${encodeURIComponent(username)}`, { method: "DELETE" }),
   createRepo: (name: string) => request<Repo>("/repos", { method: "POST", body: JSON.stringify({ name }) }),
   getRepo: (repoId: string) => request<Repo>(`/repos/${repoId}`),
   deleteRepo: (repoId: string) => request<{ ok: true; deleted: { id: string; name: string } }>(`/repos/${repoId}`, { method: "DELETE" }),

@@ -109,7 +109,13 @@ async function main() {
   const bobDir = path.join(HOME, "workdir-bob");
 
   // --- Party 1 (Alice): initial push to main ---
-  git(HOME, "clone", cloneUrl, aliceDir);
+  // Pushing needs an account; each party's credentials ride in their URL.
+  const withLogin = (user: string, password: string) => cloneUrl.replace("://", `://${user}:${password}@`);
+
+  // Signed out, a push is refused before git even sends anything.
+  const anonPush = await fetch(`${cloneUrl}/info/refs?service=git-receive-pack`);
+  assert.equal(anonPush.status, 401, "pushing without an account must be refused");
+  git(HOME, "clone", withLogin("alice", "alice-password"), aliceDir);
   git(aliceDir, "config", "user.email", "alice@example.com");
   git(aliceDir, "config", "user.name", "Alice");
   await genFixture(path.join(aliceDir, "contract.docx"), [
@@ -125,7 +131,7 @@ async function main() {
   console.log("[e2e] initial push to main created no PR (expected)");
 
   // --- Party 2 (Bob): branch, edit, push ---
-  git(HOME, "clone", cloneUrl, bobDir);
+  git(HOME, "clone", withLogin("bob", "bob-password"), bobDir);
   git(bobDir, "config", "user.email", "bob@example.com");
   git(bobDir, "config", "user.name", "Bob");
   git(bobDir, "checkout", "-b", "party2-edits");
@@ -137,6 +143,17 @@ async function main() {
   git(bobDir, "add", "contract.docx");
   git(bobDir, "commit", "-m", "propose changes");
   git(bobDir, "push", "origin", "party2-edits");
+
+  // Bob isn't a collaborator: his push straight to main must be refused,
+  // and main must be left as it was.
+  const mainBefore = git(barePath, "rev-parse", "main").trim();
+  assert.throws(
+    () => execFileSync("git", ["-C", bobDir, "push", "origin", "party2-edits:main"], { stdio: "pipe" }),
+    /only the repo's owner and collaborators/i,
+    "a non-collaborator's push to main must be refused"
+  );
+  assert.equal(git(barePath, "rev-parse", "main").trim(), mainBefore, "main must be unchanged");
+  console.log("[e2e] push to main refused for a non-collaborator; branch push allowed");
 
   const pr1 = await waitForOpenPr(repoId, "party2-edits");
   console.log(`[e2e] PR auto-created for party2-edits: ${pr1.id}`);

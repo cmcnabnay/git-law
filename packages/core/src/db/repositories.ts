@@ -104,6 +104,36 @@ export const reposRepo = {
   },
 };
 
+export const collaboratorsRepo = {
+  list(repoId: string): User[] {
+    return getDb()
+      .prepare(
+        `SELECT u.* FROM repo_collaborators c JOIN users u ON u.id = c.user_id
+         WHERE c.repo_id = ? ORDER BY c.created_at ASC`
+      )
+      .all(repoId) as User[];
+  },
+  add(repoId: string, userId: string): void {
+    getDb()
+      .prepare(`INSERT OR IGNORE INTO repo_collaborators (repo_id, user_id) VALUES (?, ?)`)
+      .run(repoId, userId);
+  },
+  remove(repoId: string, userId: string): void {
+    getDb().prepare(`DELETE FROM repo_collaborators WHERE repo_id = ? AND user_id = ?`).run(repoId, userId);
+  },
+  isCollaborator(repoId: string, userId: string): boolean {
+    return !!getDb()
+      .prepare(`SELECT 1 FROM repo_collaborators WHERE repo_id = ? AND user_id = ?`)
+      .get(repoId, userId);
+  },
+};
+
+/** Owner or collaborator: may push to the default branch and approve PRs. */
+export function canWriteDefaultBranch(user: User | undefined, repo: Repo): boolean {
+  if (!user) return false;
+  return repo.owner_id === user.id || collaboratorsRepo.isCollaborator(repo.id, user.id);
+}
+
 export const USERNAME_PATTERN = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$/;
 export const MIN_PASSWORD_LENGTH = 8;
 

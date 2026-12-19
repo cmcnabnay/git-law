@@ -215,13 +215,14 @@ export function PrDetailPage() {
 
       {error && <p style={{ color: "var(--danger)" }}>{error}</p>}
 
-      {pr.status === "open" && !repo.isOwner && (
+      {pr.status === "open" && !repo.canPush && (
         <div className="card" style={{ color: "var(--muted)", fontSize: 14 }}>
-          Only the repo's owner{repo.owner ? ` (${repo.owner.username})` : ""} can approve or reject this pull request.
+          Only the repo's owner{repo.owner ? ` (${repo.owner.username})` : ""} and collaborators can approve or reject
+          this pull request.
         </div>
       )}
 
-      {pr.status === "open" && repo.isOwner && (
+      {pr.status === "open" && repo.canPush && (
         <div className="card">
           <h3 style={{ marginTop: 0 }}>Review</h3>
           <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>

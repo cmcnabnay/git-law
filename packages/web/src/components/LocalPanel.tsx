@@ -35,6 +35,18 @@ type Phase = "checking" | "no-handle" | "needs-permission" | "not-a-repo" | "rea
 
 const SUPPORTED = typeof window !== "undefined" && "showDirectoryPicker" in window;
 
+/** Turns the server's push refusals into something actionable. */
+function pushErrorMessage(err: any, branch: string): string {
+  const message = String(err?.message ?? err);
+  if (err?.data?.statusCode === 401 || /\b401\b/.test(message)) {
+    return "Sign in to push: pushing needs a Git Law account.";
+  }
+  if (err?.code === "GitPushError" && /declined/i.test(message)) {
+    return `Only the repo's owner and collaborators can push to ${branch}. Create a new branch, commit there and push it: it will open as a pull request.`;
+  }
+  return message;
+}
+
 export function LocalPanel({ repo, onPushed }: { repo: Repo; onPushed?: () => void }) {
   const { user } = useAuth();
   const [phase, setPhase] = useState<Phase>("checking");
@@ -208,7 +220,12 @@ export function LocalPanel({ repo, onPushed }: { repo: Repo; onPushed?: () => vo
     setSyncMsg(null);
     try {
       const fs = new FsaFs(handle, repo);
-      const pushed = await pushBranch(fs, status.currentBranch);
+      let pushed: boolean;
+      try {
+        pushed = await pushBranch(fs, status.currentBranch);
+      } catch (err: any) {
+        throw new Error(pushErrorMessage(err, status.currentBranch));
+      }
       setSyncMsg(
         pushed
           ? `Pushed ${status.currentBranch}.`
@@ -230,12 +247,19 @@ export function LocalPanel({ repo, onPushed }: { repo: Repo; onPushed?: () => vo
     setSyncMsg(null);
     try {
       const fs = new FsaFs(handle, repo);
-      const { created } = await syncFromRemote(fs);
-      setSyncMsg(
-        created.length > 0
-          ? `Pulled down ${created.length} new branch${created.length === 1 ? "" : "es"}: ${created.join(", ")}`
-          : "Already up to date — no new remote branches."
-      );
+      const r = await syncFromRemote(fs, user?.display_name);
+      const list = (names: string[]) => names.join(", ");
+      const parts: string[] = [];
+      if (r.updated.length) parts.push(`Pulled the latest commits into ${list(r.updated)}.`);
+      if (r.merged.length) parts.push(`Merged the remote's new commits into ${list(r.merged)}.`);
+      if (r.created.length) parts.push(`New branch${r.created.length === 1 ? "" : "es"} from the remote: ${list(r.created)}.`);
+      if (r.skippedDirty.length)
+        parts.push(`${list(r.skippedDirty)} has new commits on the remote, but you have uncommitted changes. Commit them, then Sync again.`);
+      if (r.conflicted.length)
+        parts.push(`${list(r.conflicted)} couldn't be merged: you and the remote changed the same files. Nothing was changed; resolve it from the command line with git pull.`);
+      if (r.diverged.length)
+        parts.push(`${list(r.diverged)} changed both here and on the remote; switch to ${r.diverged.length === 1 ? "it" : "each"} and Sync to merge.`);
+      setSyncMsg(parts.length ? parts.join(" ") : "Already up to date.");
       await refreshStatus(handle);
     } catch (e: any) {
       setError(e.message);
@@ -496,6 +520,13 @@ export function LocalPanel({ repo, onPushed }: { repo: Repo; onPushed?: () => vo
             {busy === "push" ? "Pushing…" : `Push ${status.currentBranch ?? ""}`}
           </button>
         </div>
+        {status.currentBranch === repo.default_branch && !repo.canPush && (
+          <p style={{ color: "var(--muted)", fontSize: 13, marginBottom: 0 }}>
+            {user
+              ? `Only the owner and collaborators can push to ${repo.default_branch}. Create a branch for your changes; pushing it opens a pull request.`
+              : "Sign in to push."}
+          </p>
+        )}
       </div>
 
       {error && <p style={{ color: "var(--danger)" }}>{error}</p>}

@@ -1,4 +1,4 @@
-import { loadConfig, reposRepo, pruneWorktrees } from "@gitlaw/core";
+import { loadConfig, reposRepo, pruneWorktrees, repairHooks } from "@gitlaw/core";
 import { createApp } from "./app.js";
 
 export function startServer(port?: number): Promise<import("node:http").Server> {
@@ -8,6 +8,9 @@ export function startServer(port?: number): Promise<import("node:http").Server> 
   for (const repo of reposRepo.list()) {
     pruneWorktrees(repo.bare_path);
   }
+  // Rewrites every repo's hooks, so ones created before a hook was added
+  // (like the default-branch push check) get it on the next restart.
+  repairHooks();
 
   const app = createApp();
   return new Promise((resolve) => {

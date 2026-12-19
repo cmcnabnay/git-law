@@ -102,6 +102,23 @@ export async function checkoutBranch(fs: FsaFs, branch: string): Promise<void> {
 /** Used for commits when the repo has no `user.name`/`user.email` set. */
 export const PLACEHOLDER_IDENTITY: GitIdentity = { name: "Git Law user", email: "local@git-law.local" };
 
+/** Who commits and merges made in the browser are by: the repo's own
+ * `user.name`/`user.email` if set, else `fallbackName` (the signed-in Git
+ * Law account), else a placeholder. Passed explicitly because the settings
+ * isomorphic-git would read may be the browser's stand-in for .git/config. */
+async function commitAuthor(fs: FsaFs, fallbackName?: string): Promise<GitIdentity> {
+  let configured = await getGitIdentity(fs).catch(() => ({ name: "", email: "" }));
+  // Older versions of the Local tab wrote the placeholder into the config
+  // when linking a folder; treat that as not set.
+  if (configured.name === PLACEHOLDER_IDENTITY.name && configured.email === PLACEHOLDER_IDENTITY.email) {
+    configured = { name: "", email: "" };
+  }
+  return {
+    name: configured.name || fallbackName || PLACEHOLDER_IDENTITY.name,
+    email: configured.email || PLACEHOLDER_IDENTITY.email,
+  };
+}
+
 /** `git add -A && git commit -m <message>` on whatever branch is currently
  * checked out. Throws instead of committing when there's nothing staged.
  *
@@ -125,16 +142,7 @@ export async function addAndCommitAll(fs: FsaFs, message: string, fallbackName?:
   if (!changed) {
     throw new Error("Nothing to commit — working tree is clean.");
   }
-  let configured = await getGitIdentity(fs).catch(() => ({ name: "", email: "" }));
-  // Older versions of the Local tab wrote the placeholder into the config
-  // when linking a folder; treat that as not set.
-  if (configured.name === PLACEHOLDER_IDENTITY.name && configured.email === PLACEHOLDER_IDENTITY.email) {
-    configured = { name: "", email: "" };
-  }
-  const author = {
-    name: configured.name || fallbackName || PLACEHOLDER_IDENTITY.name,
-    email: configured.email || PLACEHOLDER_IDENTITY.email,
-  };
+  const author = await commitAuthor(fs, fallbackName);
   const sha = await git.commit({ fs, dir: DIR, message, author, committer: author });
   return { sha };
 }
@@ -175,23 +183,88 @@ export async function remoteBranchNames(fs: FsaFs): Promise<string[]> {
   return names.filter((n) => n !== "HEAD");
 }
 
+export interface SyncResult {
+  /** New local branches made for remote branches you didn't have. */
+  created: string[];
+  /** Branches moved forward to match the remote (no merge needed). */
+  updated: string[];
+  /** The current branch, if a merge commit was needed to combine it. */
+  merged: string[];
+  /** The current branch, left alone because of uncommitted changes. */
+  skippedDirty: string[];
+  /** Branches you've committed to that also changed on the remote; only the
+   * current branch is merged (like git pull), the others are left alone. */
+  diverged: string[];
+  /** The current branch, when merging hit conflicting edits. */
+  conflicted: string[];
+}
+
 /**
- * `git fetch origin`, then create a real local branch (not checked out)
- * for every remote branch that doesn't already have a local counterpart.
- * Unlike a literal `checkout -b` per branch, creating with `checkout:
- * false` never moves HEAD in the first place, so there's nothing to
- * "restore" afterward — the user's current branch is simply never touched.
+ * Like `git pull`, for every branch: fetches, makes a local branch for each
+ * new remote branch, fast-forwards local branches that are behind, and
+ * merges the remote into the current branch when both have new commits
+ * (stopping without changes if the edits conflict). The checked-out
+ * branch is only touched with a clean working tree, so uncommitted edits
+ * are never overwritten.
  */
-export async function syncFromRemote(fs: FsaFs): Promise<{ created: string[] }> {
+export async function syncFromRemote(fs: FsaFs, fallbackName?: string): Promise<SyncResult> {
   await fetchOrigin(fs);
+  const result: SyncResult = { created: [], updated: [], merged: [], skippedDirty: [], diverged: [], conflicted: [] };
   const localNames = new Set(await git.listBranches({ fs, dir: DIR }));
-  const created: string[] = [];
+  const current = await currentBranch(fs);
+  const dirty = current ? await isDirty(fs) : false;
+
   for (const name of await remoteBranchNames(fs)) {
-    if (localNames.has(name)) continue;
-    await git.branch({ fs, dir: DIR, ref: name, object: `refs/remotes/origin/${name}`, checkout: false });
-    created.push(name);
+    const remoteOid = await git.resolveRef({ fs, dir: DIR, ref: `refs/remotes/origin/${name}` });
+    if (!localNames.has(name)) {
+      await git.branch({ fs, dir: DIR, ref: name, object: remoteOid, checkout: false });
+      result.created.push(name);
+      continue;
+    }
+    const localOid = await git.resolveRef({ fs, dir: DIR, ref: `refs/heads/${name}` });
+    if (localOid === remoteOid) continue;
+    // Already has everything the remote has (local is ahead): nothing to pull.
+    if (await git.isDescendent({ fs, dir: DIR, oid: localOid, ancestor: remoteOid, depth: -1 })) continue;
+    const behindOnly = await git.isDescendent({ fs, dir: DIR, oid: remoteOid, ancestor: localOid, depth: -1 });
+
+    if (name !== current) {
+      if (behindOnly) {
+        await git.writeRef({ fs, dir: DIR, ref: `refs/heads/${name}`, value: remoteOid, force: true });
+        result.updated.push(name);
+      } else {
+        result.diverged.push(name);
+      }
+      continue;
+    }
+
+    if (dirty) {
+      result.skippedDirty.push(name);
+      continue;
+    }
+    try {
+      const author = await commitAuthor(fs, fallbackName);
+      await git.merge({
+        fs,
+        dir: DIR,
+        ours: name,
+        theirs: `refs/remotes/origin/${name}`,
+        author,
+        committer: author,
+        message: `Merge remote-tracking branch 'origin/${name}'`,
+      });
+    } catch (err: any) {
+      // Two different edits to the same .docx can't be combined line by line.
+      if (["MergeConflictError", "MergeNotSupportedError"].includes(err?.code ?? err?.name)) {
+        result.conflicted.push(name);
+        continue;
+      }
+      throw err;
+    }
+    // merge only moves the branch; this writes its files into the folder.
+    await git.checkout({ fs, dir: DIR, ref: name });
+    (behindOnly ? result.updated : result.merged).push(name);
   }
-  return { created };
+  return result;
 }
 
 /** `git checkout -b <newBranch> <fromBranch>`. */

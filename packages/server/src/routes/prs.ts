@@ -13,7 +13,7 @@ import {
   type FileDiff,
 } from "@gitlaw/core";
 import { asyncHandler } from "../asyncHandler.js";
-import { requireOwner, requireUser } from "../auth.js";
+import { requireOwner, requireUser, requireWriter } from "../auth.js";
 
 export const prsRouter = Router({ mergeParams: true });
 
@@ -94,12 +94,12 @@ prsRouter.post<PrParams>(
     if (!repo) return res.status(404).json({ error: "repo not found" });
     const pr = prRepo.get(req.params.prId);
     if (!pr || pr.repo_id !== repo.id) return res.status(404).json({ error: "pull request not found" });
-    const owner = requireOwner(req, res, repo);
-    if (!owner) return;
+    const writer = requireWriter(req, res, repo);
+    if (!writer) return;
     if (pr.status !== "open") return res.status(409).json({ error: `PR is already ${pr.status}` });
 
     try {
-      const updated = await approvePr(pr.id, owner.username);
+      const updated = await approvePr(pr.id, writer.username);
       res.json(updated);
     } catch (err) {
       res.status(422).json({ error: (err as Error).message });
@@ -112,11 +112,11 @@ prsRouter.post<PrParams>("/:prId/reject", (req, res) => {
   if (!repo) return res.status(404).json({ error: "repo not found" });
   const pr = prRepo.get(req.params.prId);
   if (!pr || pr.repo_id !== repo.id) return res.status(404).json({ error: "pull request not found" });
-  const owner = requireOwner(req, res, repo);
-  if (!owner) return;
+  const writer = requireWriter(req, res, repo);
+  if (!writer) return;
   if (pr.status !== "open") return res.status(409).json({ error: `PR is already ${pr.status}` });
 
-  const updated = rejectPr(pr.id, owner.username, req.body?.comment ?? null);
+  const updated = rejectPr(pr.id, writer.username, req.body?.comment ?? null);
   res.json(updated);
 });
 

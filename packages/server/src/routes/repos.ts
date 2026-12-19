@@ -4,6 +4,8 @@ import {
   deleteRepo,
   reposRepo,
   usersRepo,
+  collaboratorsRepo,
+  canWriteDefaultBranch,
   prRepo,
   branchOriginsRepo,
   listBranches,
@@ -65,6 +67,8 @@ function publicRepo(req: Request, repo: Repo) {
     ...rest,
     owner: owner ? { username: owner.username, display_name: owner.display_name } : null,
     isOwner: isOwner(req.user, repo),
+    /** Owner or collaborator: may push to the default branch and approve PRs. */
+    canPush: canWriteDefaultBranch(req.user, repo),
     cloneUrl: repoCloneUrl(loadConfig(), repo.id),
   };
 }
@@ -104,6 +108,35 @@ reposRouter.delete("/:repoId", (req, res) => {
   if (!requireOwner(req, res, repo)) return;
   deleteRepo(repo.id);
   res.json({ ok: true, deleted: { id: repo.id, name: repo.name } });
+});
+
+// Collaborators are managed from Settings, which only the owner sees.
+reposRouter.get("/:repoId/collaborators", (req, res) => {
+  const repo = reposRepo.get(req.params.repoId);
+  if (!repo) return res.status(404).json({ error: "repo not found" });
+  if (!requireOwner(req, res, repo)) return;
+  res.json(collaboratorsRepo.list(repo.id).map((u) => ({ username: u.username, display_name: u.display_name })));
+});
+
+reposRouter.post("/:repoId/collaborators", (req, res) => {
+  const repo = reposRepo.get(req.params.repoId);
+  if (!repo) return res.status(404).json({ error: "repo not found" });
+  if (!requireOwner(req, res, repo)) return;
+  const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
+  const user = username ? usersRepo.findByUsername(username) : undefined;
+  if (!user) return res.status(404).json({ error: `No Git Law account named "${username}".` });
+  if (user.id === repo.owner_id) return res.status(400).json({ error: "The owner already has access." });
+  collaboratorsRepo.add(repo.id, user.id);
+  res.status(201).json({ username: user.username, display_name: user.display_name });
+});
+
+reposRouter.delete("/:repoId/collaborators/:username", (req, res) => {
+  const repo = reposRepo.get(req.params.repoId);
+  if (!repo) return res.status(404).json({ error: "repo not found" });
+  if (!requireOwner(req, res, repo)) return;
+  const user = usersRepo.findByUsername(req.params.username);
+  if (user) collaboratorsRepo.remove(repo.id, user.id);
+  res.json({ ok: true });
 });
 
 reposRouter.get("/:repoId/branches", (req, res) => {

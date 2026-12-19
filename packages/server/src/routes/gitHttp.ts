@@ -3,7 +3,7 @@ import { Router } from "express";
 import { spawn } from "node:child_process";
 import zlib from "node:zlib";
 import backend from "git-http-backend";
-import { reposRepo } from "@gitlaw/core";
+import { canWriteDefaultBranch, reposRepo, usersRepo, type User } from "@gitlaw/core";
 
 export const gitHttpRouter = Router();
 
@@ -23,14 +23,43 @@ export const gitHttpRouter = Router();
  * `application/x-git-<service>-request`, so the raw body stream is never
  * touched before it gets here.
  *
- * No auth gate: anyone who has (or guesses) the repo id can clone/push.
- * Repo ids are 10-char random nanoids, not sequential/enumerable, but this
- * is not a substitute for real access control — don't put anything here
- * that can't tolerate being read/written by anyone who has the URL.
+ * Cloning and fetching are open to anyone. Pushing needs a Git Law
+ * account: the browser's session cookie (the Local tab), or the username
+ * and password git asks for on the command line (HTTP Basic auth). Pushes
+ * to the default branch are further limited to the owner and collaborators
+ * by the repo's pre-receive hook, told who may via GITLAW_PUSH_DEFAULT.
  */
+function basicAuthUser(header: string | undefined): User | undefined {
+  if (!header?.startsWith("Basic ")) return undefined;
+  const decoded = Buffer.from(header.slice(6), "base64").toString("utf8");
+  const colon = decoded.indexOf(":");
+  if (colon === -1) return undefined;
+  return usersRepo.authenticate(decoded.slice(0, colon), decoded.slice(colon + 1));
+}
+
+function isPush(req: import("express").Request): boolean {
+  return req.query.service === "git-receive-pack" || req.path.endsWith("/git-receive-pack");
+}
+
 gitHttpRouter.all("/:repoId.git/*", (req: import("express").Request<{ repoId: string }>, res) => {
   const repo = reposRepo.get(req.params.repoId);
   if (!repo) return res.status(404).end("repo not found\n");
+
+  let pusher: User | undefined;
+  if (isPush(req)) {
+    pusher = req.user ?? basicAuthUser(req.headers.authorization);
+    if (!pusher) {
+      // Makes command-line git ask for a username and password.
+      res.setHeader("WWW-Authenticate", 'Basic realm="Git Law"');
+      return res.status(401).end("Sign in to push: use your Git Law username and password.\n");
+    }
+  }
+  const env = {
+    ...process.env,
+    ...(pusher
+      ? { GITLAW_PUSH_DEFAULT: canWriteDefaultBranch(pusher, repo) ? "1" : "0", GITLAW_PUSHER: pusher.username }
+      : {}),
+  };
 
   const contentEncoding = req.headers["content-encoding"];
   const reqStream = contentEncoding === "gzip" ? req.pipe(zlib.createGunzip()) : req;
@@ -43,7 +72,7 @@ gitHttpRouter.all("/:repoId.git/*", (req: import("express").Request<{ repoId: st
           return res.end(String(err));
         }
         res.setHeader("content-type", service.type);
-        const proc = spawn(service.cmd, service.args.concat(repo.bare_path));
+        const proc = spawn(service.cmd, service.args.concat(repo.bare_path), { env });
         proc.stderr.on("data", (chunk: Buffer) => {
           console.error(`gitlaw: ${service.cmd} (${repo.id}): ${chunk.toString().trim()}`);
         });

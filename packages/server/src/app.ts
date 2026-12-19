@@ -17,7 +17,8 @@ export function createApp() {
   // Mounted ahead of express.json(): git's smart-HTTP requests carry raw
   // pkt-line/binary bodies, not JSON, and this route needs the untouched
   // stream to pipe straight into `git-upload-pack`/`git-receive-pack`.
-  app.use("/repos", gitHttpRouter);
+  // loadSession only reads the Cookie header, so it leaves the raw body alone.
+  app.use("/repos", loadSession, gitHttpRouter);
 
   app.use(express.json());
   app.use(loadSession);
