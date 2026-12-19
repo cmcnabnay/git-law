@@ -173,6 +173,63 @@ export async function addAndCommitAll(fs: FsaFs, message: string, fallbackName?:
   return addAndCommit(fs, message, fallbackName);
 }
 
+export interface FileCommit {
+  oid: string;
+  message: string;
+  authorName: string;
+  /** ISO time the commit was made. */
+  date: string;
+  /** Whether the server already has this commit (as of the last fetch or push). */
+  pushed: boolean;
+}
+
+async function remoteOidOf(fs: FsaFs, branch: string): Promise<string | null> {
+  return git.resolveRef({ fs, dir: DIR, ref: `refs/remotes/origin/${branch}` }).catch(() => null);
+}
+
+/** `oid` is `remote` or one of its ancestors: the server has it. */
+async function onRemote(fs: FsaFs, oid: string, remote: string | null): Promise<boolean> {
+  if (!remote) return false;
+  if (oid === remote) return true;
+  return git.isDescendent({ fs, dir: DIR, oid: remote, ancestor: oid, depth: -1 });
+}
+
+/** The newest commit on `branch` that changed `filepath`, like the
+ * "last commit" line above a file on GitHub (`git log -1 <branch> -- <file>`).
+ * Null when the file has never been committed on this branch. */
+export async function lastCommitForFile(fs: FsaFs, branch: string, filepath: string): Promise<FileCommit | null> {
+  let entries: Awaited<ReturnType<typeof git.log>>;
+  try {
+    entries = await git.log({ fs, dir: DIR, ref: branch, filepath, depth: 1, force: true });
+  } catch {
+    return null;
+  }
+  const top = entries[0];
+  if (!top) return null;
+  return {
+    oid: top.oid,
+    message: top.commit.message.split("\n")[0],
+    authorName: top.commit.author.name,
+    date: new Date(top.commit.author.timestamp * 1000).toISOString(),
+    pushed: await onRemote(fs, top.oid, await remoteOidOf(fs, branch)),
+  };
+}
+
+/** How many commits on `branch` the server doesn't have yet (what Push
+ * would send), counted back from the branch tip; stops counting at 100. */
+export async function unpushedCount(fs: FsaFs, branch: string): Promise<number> {
+  const local = await git.resolveRef({ fs, dir: DIR, ref: `refs/heads/${branch}` }).catch(() => null);
+  if (!local) return 0;
+  const remote = await remoteOidOf(fs, branch);
+  if (local === remote) return 0;
+  let count = 0;
+  for (const entry of await git.log({ fs, dir: DIR, ref: branch, depth: 100 })) {
+    if (await onRemote(fs, entry.oid, remote)) break;
+    count++;
+  }
+  return count;
+}
+
 /** True when the branch has commits the remote doesn't (as far as the last
  * fetch or push knows) — what Push would send. */
 export async function hasUnpushedCommits(fs: FsaFs, branch: string): Promise<boolean> {

@@ -136,7 +136,7 @@ export function FileDisplay({
   bytes: Uint8Array | null;
   error?: string | null;
   editing?: FileEditing;
-  /** Extra buttons at the right end of the header (e.g. Add & Commit). */
+  /** Extra buttons at the right end of the header (e.g. Commit). */
   actions?: ReactNode;
   /** Shown instead of the usual viewer (e.g. a legacy .doc's text). */
   override?: ReactNode;

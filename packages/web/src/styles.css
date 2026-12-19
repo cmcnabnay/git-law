@@ -682,3 +682,41 @@ input, textarea {
 .file-note { margin: 0; padding: 12px 16px; color: var(--muted); font-size: 14px; }
 .file-frame .word-edit { border-radius: 0; margin-bottom: 0; }
 .text-editor-wrap .redline-editor-toolbar { margin-bottom: 8px; }
+
+/* Local file page: the last commit that touched the file, with Push. */
+.last-commit {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card-bg);
+  font-size: 14px;
+}
+.last-commit .avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+}
+.last-commit-message {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  max-width: 50ch;
+}
+.last-commit-meta { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.mono-plain { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.last-commit button { padding: 5px 12px; }
+.last-commit-note { flex-basis: 100%; margin: 0; color: var(--muted); font-size: 13px; }

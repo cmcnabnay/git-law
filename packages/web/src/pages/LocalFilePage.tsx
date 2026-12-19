@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api, type PullRequest, type Repo } from "../api/client.js";
 import { useSetRepoHeaderName } from "../context/repoHeader.js";
+import { timeAgo } from "../format.js";
 import { useAuth } from "../context/auth.js";
 import { FsaFs } from "../local/fsaFs.js";
 import { loadDirHandle, queryReadWritePermission, requestReadWritePermission } from "../local/handleStore.js";
@@ -9,7 +10,9 @@ import {
   addAndCommit,
   currentBranch,
   getChangedFiles,
-  hasUnpushedCommits,
+  lastCommitForFile,
+  unpushedCount,
+  type FileCommit,
   pushBranch,
   type ChangedFile,
 } from "../local/localGit.js";
@@ -26,8 +29,8 @@ import { saveEditsToDocx, type EditorContent } from "@gitlaw/core/src/diff/docxP
 /**
  * One file from the linked local folder, on its own page: shown the way
  * its program would show it (a .docx as Word pages), with Edit (Save /
- * Discard write the file on disk, on the checked-out branch) and Add &
- * Commit (a pop-up that commits, and can push).
+ * Discard write the file on disk, on the checked-out branch), Commit (a
+ * pop-up for the commit message) and, on the last-commit bar, Push.
  */
 
 type Access = "checking" | "unlinked" | "needs-permission" | "ready";
@@ -69,7 +72,9 @@ export function LocalFilePage() {
 
   const [branch, setBranch] = useState<string | null>(null);
   const [changes, setChanges] = useState<ChangedFile[]>([]);
-  const [unpushed, setUnpushed] = useState(false);
+  const [unpushed, setUnpushed] = useState(0);
+  const [lastCommit, setLastCommit] = useState<FileCommit | null>(null);
+  const [pushing, setPushing] = useState(false);
   const [originPr, setOriginPr] = useState<PullRequest | null>(null);
 
   const [bytes, setBytes] = useState<Uint8Array | null>(null);
@@ -82,7 +87,7 @@ export function LocalFilePage() {
   const [editorError, setEditorError] = useState<string | null>(null);
 
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [dialogBusy, setDialogBusy] = useState<"commit" | "push" | null>(null);
+  const [dialogBusy, setDialogBusy] = useState(false);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -102,9 +107,14 @@ export function LocalFilePage() {
       const fs = fsFor(h);
       const b = await currentBranch(fs);
       setBranch(b);
-      const [changed, ahead] = await Promise.all([getChangedFiles(fs), b ? hasUnpushedCommits(fs, b) : false]);
+      const [changed, ahead, last] = await Promise.all([
+        getChangedFiles(fs),
+        b ? unpushedCount(fs, b) : 0,
+        b ? lastCommitForFile(fs, b, path) : null,
+      ]);
       setChanges(changed);
       setUnpushed(ahead);
+      setLastCommit(last);
       try {
         setBytes((await fs.promises.readFile(path)) as Uint8Array);
         setMissing(false);
@@ -231,57 +241,40 @@ export function LocalFilePage() {
     setDialogOpen(true);
   }
 
-  async function doPush(h: FileSystemDirectoryHandle, b: string): Promise<boolean> {
-    try {
-      return await pushBranch(fsFor(h), b);
-    } catch (err: any) {
-      throw new Error(pushErrorMessage(err, b));
-    }
-  }
-
-  async function handleCommit(message: string, paths: string[], push: boolean) {
+  async function handleCommit(message: string, paths: string[]) {
     if (!handle || !branch) return;
     setDialogError(null);
-    setDialogBusy("commit");
-    let committed = false;
+    setDialogBusy(true);
     try {
       await addAndCommit(fsFor(handle), message, user?.display_name, paths);
-      committed = true;
-      let pushed = false;
-      if (push) {
-        setDialogBusy("push");
-        pushed = await doPush(handle, branch);
-      }
       await refresh(handle);
       setDialogOpen(false);
-      setNotice(
-        `Committed ${paths.length} file${paths.length === 1 ? "" : "s"} to ${branch}` +
-          (push ? (pushed ? ` and pushed ${branch}.` : ". Nothing new to push.") : ". Push it when you're ready.")
-      );
-    } catch (e: any) {
-      if (committed) {
-        // The commit stands; only the push failed. Keep the dialog open on Push.
-        await refresh(handle).catch(() => {});
-        setDialogError(`Committed, but the push failed: ${e.message}`);
-      } else setDialogError(e.message);
-    } finally {
-      setDialogBusy(null);
-    }
-  }
-
-  async function handlePushOnly() {
-    if (!handle || !branch) return;
-    setDialogError(null);
-    setDialogBusy("push");
-    try {
-      const pushed = await doPush(handle, branch);
-      await refresh(handle);
-      setDialogOpen(false);
-      setNotice(pushed ? `Pushed ${branch}.` : `Nothing to push: ${branch} is already up to date on the server.`);
+      setNotice(`Committed ${paths.length} file${paths.length === 1 ? "" : "s"} to ${branch}. Push it when you're ready.`);
     } catch (e: any) {
       setDialogError(e.message);
     } finally {
-      setDialogBusy(null);
+      setDialogBusy(false);
+    }
+  }
+
+  async function handlePush() {
+    if (!handle || !branch) return;
+    setError(null);
+    setNotice(null);
+    setPushing(true);
+    try {
+      let pushed: boolean;
+      try {
+        pushed = await pushBranch(fsFor(handle), branch);
+      } catch (err: any) {
+        throw new Error(pushErrorMessage(err, branch));
+      }
+      await refresh(handle);
+      setNotice(pushed ? `Pushed ${branch}.` : `Nothing to push: ${branch} is already up to date on the server.`);
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setPushing(false);
     }
   }
 
@@ -350,7 +343,7 @@ export function LocalFilePage() {
       {editorChanges && <RedlineEditor changes={editorChanges} onSave={saveDocx} onDirtyChange={setEditorDirty} page />}
       <p style={{ fontSize: 12, marginBottom: 0 }}>
         Save writes your edits into the file in your folder, keeping the document's formatting. Nothing is committed
-        until you use Add &amp; Commit.
+        until you use Commit.
       </p>
     </div>
   ) : isText ? (
@@ -370,10 +363,19 @@ export function LocalFilePage() {
             {!fileChange && changes.length > 0 && (
               <span>{changes.length} other uncommitted file{changes.length === 1 ? "" : "s"}</span>
             )}
-            {unpushed && <span>unpushed commits</span>}
           </span>
         }
       />
+
+      {branch && (
+        <LastCommitBar
+          commit={lastCommit}
+          unpushed={unpushed}
+          pushing={pushing}
+          pushBlockedReason={pushBlockedReason}
+          onPush={handlePush}
+        />
+      )}
 
       {error && <p style={{ color: "var(--danger)" }}>{error}</p>}
       {notice && <p className="notice">{notice}</p>}
@@ -382,10 +384,10 @@ export function LocalFilePage() {
         <div className="card">
           <p style={{ margin: 0 }}>
             <span className="mono">{path}</span> isn't in the folder on this branch
-            {fileChange === "deleted" ? " (it was deleted; Add & Commit records the deletion)" : ""}.
+            {fileChange === "deleted" ? " (it was deleted; Commit records the deletion)" : ""}.
           </p>
           <button className="primary" style={{ marginTop: 12 }} onClick={openDialog} disabled={!branch}>
-            Add &amp; Commit
+            Commit
           </button>
         </div>
       ) : (
@@ -401,7 +403,7 @@ export function LocalFilePage() {
           }}
           actions={
             <button className="primary" onClick={openDialog} disabled={!branch}>
-              Add &amp; Commit
+              Commit
             </button>
           }
         />
@@ -412,12 +414,9 @@ export function LocalFilePage() {
           branch={branch}
           changes={changes}
           currentPath={path}
-          pushBlockedReason={pushBlockedReason}
-          hasUnpushed={unpushed}
           busy={dialogBusy}
           error={dialogError}
           onCommit={handleCommit}
-          onPush={handlePushOnly}
           onClose={() => setDialogOpen(false)}
         />
       )}
@@ -497,6 +496,62 @@ function TextEditor({
           }}
         />
       </div>
+    </div>
+  );
+}
+
+/** The bar between the path and the file, as on GitHub: who last changed
+ * this file on this branch, the commit message, its id and age — and here,
+ * the Push button for commits the server doesn't have yet. */
+function LastCommitBar({
+  commit,
+  unpushed,
+  pushing,
+  pushBlockedReason,
+  onPush,
+}: {
+  commit: FileCommit | null;
+  unpushed: number;
+  pushing: boolean;
+  pushBlockedReason: string | null;
+  onPush: () => void;
+}) {
+  const nothingToPush = unpushed === 0;
+  return (
+    <div className="last-commit">
+      {commit ? (
+        <>
+          <span className="avatar" aria-hidden="true">
+            {(commit.authorName.trim()[0] ?? "?").toUpperCase()}
+          </span>
+          <strong>{commit.authorName}</strong>
+          <span className="last-commit-message" title={commit.message}>
+            {commit.message}
+          </span>
+          <span style={{ flex: 1 }} />
+          {!commit.pushed && <span className="change-tag modified">not pushed</span>}
+          <span className="last-commit-meta">
+            <span className="mono-plain">{commit.oid.slice(0, 7)}</span> · {timeAgo(commit.date)}
+          </span>
+        </>
+      ) : (
+        <>
+          <span className="last-commit-message">This file hasn't been committed on this branch yet.</span>
+          <span style={{ flex: 1 }} />
+        </>
+      )}
+      <button
+        className={nothingToPush ? "" : "primary"}
+        onClick={onPush}
+        disabled={pushing || nothingToPush || !!pushBlockedReason}
+        title={
+          pushBlockedReason ??
+          (nothingToPush ? "Nothing to push: the server has every commit on this branch." : undefined)
+        }
+      >
+        {pushing ? "Pushing…" : nothingToPush ? "Push" : `Push ↑${unpushed}`}
+      </button>
+      {pushBlockedReason && !nothingToPush && <p className="last-commit-note">{pushBlockedReason}</p>}
     </div>
   );
 }

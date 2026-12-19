@@ -26,7 +26,7 @@ import {
 
 // The Local tab: the linked folder's files, like the Remote tab's list.
 // Clicking one opens it on its own page (LocalFilePage), which is where
-// editing, Add & Commit and Push happen.
+// editing, Commit and Push happen.
 
 type Phase = "checking" | "no-handle" | "needs-permission" | "not-a-repo" | "ready";
 
@@ -376,14 +376,14 @@ export function LocalPanel({ repo }: { repo: Repo }) {
                 {c.path}
               </span>
               <span className="change-tag deleted" style={{ marginLeft: 8 }}>deleted</span>
-              <div style={{ color: "var(--muted)", fontSize: 12 }}>Commit the deletion from any file's Add &amp; Commit.</div>
+              <div style={{ color: "var(--muted)", fontSize: 12 }}>Commit the deletion from any file's Commit button.</div>
             </div>
           </div>
         ))}
         {changes.length > 0 && (
           <p style={{ color: "var(--muted)", fontSize: 13, marginBottom: 0 }}>
-            {changes.length} uncommitted change{changes.length === 1 ? "" : "s"}. Open a file and use Add &amp; Commit to
-            commit and push.
+            {changes.length} uncommitted change{changes.length === 1 ? "" : "s"}. Open a file to commit it, then push from
+            its last-commit bar.
           </p>
         )}
       </div>

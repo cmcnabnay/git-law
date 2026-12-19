@@ -2,35 +2,25 @@ import { useEffect, useRef, useState } from "react";
 import type { ChangedFile } from "../local/localGit.js";
 
 /**
- * The Add & Commit pop-up on a local file's page: a commit message, the
- * changed files to include (all of them ticked, like `git add -A`), and
- * Commit or Commit & Push. With nothing left to commit it offers just Push,
- * for commits made earlier that haven't been pushed yet.
+ * The Commit pop-up on a local file's page: a commit message and the
+ * changed files to include (all of them ticked, like `git add -A`).
+ * Pushing is separate: the Push button on the file's last-commit bar.
  */
 export function CommitDialog({
   branch,
   changes,
   currentPath,
-  pushBlockedReason,
-  hasUnpushed,
   busy,
   error,
   onCommit,
-  onPush,
   onClose,
 }: {
   branch: string;
   changes: ChangedFile[];
   currentPath: string;
-  /** Why the server would refuse a push from here (signed out, or the
-   * default branch for someone who isn't the owner or a collaborator), or
-   * null when it wouldn't. Commit still works either way. */
-  pushBlockedReason: string | null;
-  hasUnpushed: boolean;
-  busy: "commit" | "push" | null;
+  busy: boolean;
   error: string | null;
-  onCommit: (message: string, paths: string[], push: boolean) => void;
-  onPush: () => void;
+  onCommit: (message: string, paths: string[]) => void;
   onClose: () => void;
 }) {
   const [message, setMessage] = useState("");
@@ -69,20 +59,19 @@ export function CommitDialog({
 
   const paths = changes.filter((c) => selected.has(c.path)).map((c) => c.path);
   const canCommit = !busy && message.trim().length > 0 && paths.length > 0;
-  const submit = (push: boolean) => canCommit && onCommit(message.trim(), paths, push);
+  const submit = () => canCommit && onCommit(message.trim(), paths);
 
   return (
     <>
       <div className="modal-backdrop" onClick={() => !busy && onClose()} />
       <div className="modal" role="dialog" aria-modal="true" aria-labelledby="commit-dialog-title">
         <h3 id="commit-dialog-title" style={{ marginTop: 0 }}>
-          Add &amp; Commit to <span className="mono">{branch}</span>
+          Commit to <span className="mono">{branch}</span>
         </h3>
 
         {changes.length === 0 ? (
           <p style={{ color: "var(--muted)", fontSize: 14 }}>
-            No uncommitted changes on this branch.
-            {hasUnpushed ? " It has commits that haven't been pushed yet." : " Everything is committed and pushed."}
+            Nothing to commit: no files have changed since the last commit.
           </p>
         ) : (
           <>
@@ -93,7 +82,7 @@ export function CommitDialog({
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit(false);
+                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit();
               }}
             />
             <div className="commit-files">
@@ -112,27 +101,16 @@ export function CommitDialog({
           </>
         )}
 
-        {pushBlockedReason && <p style={{ color: "var(--muted)", fontSize: 13 }}>{pushBlockedReason}</p>}
-
         {error && <p style={{ color: "var(--danger)", fontSize: 14 }}>{error}</p>}
 
         <div className="modal-actions">
-          <button onClick={onClose} disabled={!!busy}>
+          <button onClick={onClose} disabled={busy}>
             {changes.length === 0 ? "Close" : "Cancel"}
           </button>
-          {changes.length === 0 ? (
-            <button className="primary" onClick={onPush} disabled={!!busy || !hasUnpushed || !!pushBlockedReason}>
-              {busy === "push" ? "Pushing…" : `Push ${branch}`}
+          {changes.length > 0 && (
+            <button className="primary" onClick={submit} disabled={!canCommit}>
+              {busy ? "Committing…" : "Commit"}
             </button>
-          ) : (
-            <>
-              <button onClick={() => submit(false)} disabled={!canCommit}>
-                {busy === "commit" ? "Committing…" : "Commit"}
-              </button>
-              <button className="primary" onClick={() => submit(true)} disabled={!canCommit || !!pushBlockedReason}>
-                {busy === "push" ? "Pushing…" : busy === "commit" ? "Committing…" : "Commit & Push"}
-              </button>
-            </>
           )}
         </div>
       </div>
