@@ -3,6 +3,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api, type Repo } from "../api/client.js";
 import { useSetRepoHeaderName } from "../context/repoHeader.js";
 import { FileViewer, fileKind } from "../components/FileViewer.js";
+import { WordDocumentView } from "../components/WordDocumentView.js";
 
 export function BlobPage() {
   const { repoId } = useParams<{ repoId: string }>();
@@ -12,6 +13,8 @@ export function BlobPage() {
 
   const [repo, setRepo] = useState<Repo | null>(null);
   const [html, setHtml] = useState<string | null>(null);
+  // A .docx is laid out in the browser from its own bytes, like Word would.
+  const [docxBytes, setDocxBytes] = useState<Uint8Array | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -30,15 +33,24 @@ export function BlobPage() {
 
   useEffect(() => {
     if (!repoId || !ref || !path || !isWord) return;
+    let cancelled = false;
     setLoading(true);
     setError(null);
     setHtml(null);
-    api
-      .getPreview(repoId, ref, path)
-      .then((r) => setHtml(r.html))
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, [repoId, ref, path, isWord]);
+    setDocxBytes(null);
+    const load = isLegacyDoc
+      ? api.getPreview(repoId, ref, path).then((r) => !cancelled && setHtml(r.html))
+      : fetch(api.blobUrl(repoId, ref, path))
+          .then(async (res) => {
+            if (!res.ok) throw new Error(`Request failed: ${res.status}`);
+            return new Uint8Array(await res.arrayBuffer());
+          })
+          .then((b) => !cancelled && setDocxBytes(b));
+    load.catch((e) => !cancelled && setError(e.message)).finally(() => !cancelled && setLoading(false));
+    return () => {
+      cancelled = true;
+    };
+  }, [repoId, ref, path, isWord, isLegacyDoc]);
 
   if (!repoId || !ref || !path) return <p style={{ color: "var(--danger)" }}>Missing ref or path.</p>;
 
@@ -60,7 +72,9 @@ export function BlobPage() {
         </div>
       </div>
 
-      <div className="card">
+      {isWord && !loading && !error && docxBytes && <WordDocumentView bytes={docxBytes} />}
+
+      <div className="card" hidden={isWord && !isLegacyDoc && !loading && !error}>
         {!isWord && <FileViewer path={path} source={source} />}
 
         {isWord && loading && <p>Loading preview...</p>}

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { api, type PullRequest, type Repo } from "../api/client.js";
+import { Link } from "react-router-dom";
+import type { Repo } from "../api/client.js";
 import { formatBytes } from "../format.js";
 import { FsaFs } from "../local/fsaFs.js";
 import { useAuth } from "../context/auth.js";
@@ -14,40 +15,25 @@ import {
   isGitWorkingRepo,
   getStatus,
   checkoutBranch,
-  addAndCommitAll,
-  pushBranch,
   syncFromRemote,
   createBranch,
   listWorkingFiles,
+  getChangedFiles,
+  type ChangedFile,
   type LocalStatus,
   type LocalFileEntry,
 } from "../local/localGit.js";
-import { isPreviewableDocument, docxBytesToHtml } from "../local/docxPreview.js";
-import { FileViewer, fileKind } from "./FileViewer.js";
-// Deep imports, like docxPreview's: browser-safe modules only.
-import { htmlToNumberedText } from "@gitlaw/core/src/diff/numberedText.js";
-import { overlayLocalEdits, unchangedText, type EditableChange } from "@gitlaw/core/src/diff/editableRedline.js";
-import { saveEditsToDocx, type EditorContent } from "@gitlaw/core/src/diff/docxPatch.js";
-import { RedlineEditor } from "./RedlineEditor.js";
+
+// The Local tab: the linked folder's files, like the Remote tab's list.
+// Clicking one opens it on its own page (LocalFilePage), which is where
+// editing, Add & Commit and Push happen.
 
 type Phase = "checking" | "no-handle" | "needs-permission" | "not-a-repo" | "ready";
 
 
 const SUPPORTED = typeof window !== "undefined" && "showDirectoryPicker" in window;
 
-/** Turns the server's push refusals into something actionable. */
-function pushErrorMessage(err: any, branch: string): string {
-  const message = String(err?.message ?? err);
-  if (err?.data?.statusCode === 401 || /\b401\b/.test(message)) {
-    return "Sign in to push: pushing needs a Git Law account.";
-  }
-  if (err?.code === "GitPushError" && /declined/i.test(message)) {
-    return `Only the repo's owner and collaborators can push to ${branch}. Create a new branch, commit there and push it: it will open as a pull request.`;
-  }
-  return message;
-}
-
-export function LocalPanel({ repo, onPushed }: { repo: Repo; onPushed?: () => void }) {
+export function LocalPanel({ repo }: { repo: Repo }) {
   const { user } = useAuth();
   const [phase, setPhase] = useState<Phase>("checking");
   const [handle, setHandle] = useState<FileSystemDirectoryHandle | null>(null);
@@ -58,24 +44,8 @@ export function LocalPanel({ repo, onPushed }: { repo: Repo; onPushed?: () => vo
   const [tree, setTree] = useState<LocalFileEntry[]>([]);
   const [treeError, setTreeError] = useState<string | null>(null);
 
-  const [previewPath, setPreviewPath] = useState<string | null>(null);
-  const [previewHtml, setPreviewHtml] = useState<string | null>(null);
-  // Any file that isn't .docx: its bytes, for the general file viewer.
-  const [previewBytes, setPreviewBytes] = useState<Uint8Array | null>(null);
-  const [previewLoading, setPreviewLoading] = useState(false);
-  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [changes, setChanges] = useState<ChangedFile[]>([]);
 
-  // The PR the checked-out branch was created from to revise (see
-  // "Revise on a new branch" on the PR page), if any — its redline is what
-  // the editor edits against. A branch with no PR (e.g. one made off the
-  // default branch to sign) edits against the default branch's version.
-  const [originPr, setOriginPr] = useState<PullRequest | null>(null);
-  const [previewMode, setPreviewMode] = useState<"document" | "changes">("document");
-  const [editorChanges, setEditorChanges] = useState<EditableChange[] | null>(null);
-  const [editorLoading, setEditorLoading] = useState(false);
-  const [editorError, setEditorError] = useState<string | null>(null);
-
-  const [commitMessage, setCommitMessage] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
 
@@ -121,11 +91,9 @@ export function LocalPanel({ repo, onPushed }: { repo: Repo; onPushed?: () => vo
     setError(null);
     try {
       const fs = new FsaFs(dirHandle, repo);
-      const s = await getStatus(fs);
+      const [s, changed] = await Promise.all([getStatus(fs), getChangedFiles(fs)]);
       setStatus(s);
-      setOriginPr(
-        s.currentBranch ? (await api.getBranchOrigin(repo.id, s.currentBranch).catch(() => ({ pr: null }))).pr : null
-      );
+      setChanges(changed);
       if (s.currentBranch) {
         setTreeError(null);
         try {
@@ -197,49 +165,6 @@ export function LocalPanel({ repo, onPushed }: { repo: Repo; onPushed?: () => vo
     }
   }
 
-  async function handleCommit() {
-    if (!handle || !commitMessage.trim()) return;
-    setBusy("commit");
-    setError(null);
-    try {
-      const fs = new FsaFs(handle, repo);
-      await addAndCommitAll(fs, commitMessage.trim(), user?.display_name);
-      setCommitMessage("");
-      await refreshStatus(handle);
-    } catch (e: any) {
-      setError(e.message);
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function handlePush() {
-    if (!handle || !status?.currentBranch) return;
-    setBusy("push");
-    setError(null);
-    setSyncMsg(null);
-    try {
-      const fs = new FsaFs(handle, repo);
-      let pushed: boolean;
-      try {
-        pushed = await pushBranch(fs, status.currentBranch);
-      } catch (err: any) {
-        throw new Error(pushErrorMessage(err, status.currentBranch));
-      }
-      setSyncMsg(
-        pushed
-          ? `Pushed ${status.currentBranch}.`
-          : `Nothing to push: ${status.currentBranch} has no commits the remote doesn't already have. Use Add & Commit first.`
-      );
-      await refreshStatus(handle);
-      onPushed?.();
-    } catch (e: any) {
-      setError(e.message);
-    } finally {
-      setBusy(null);
-    }
-  }
-
   async function handleSync() {
     if (!handle) return;
     setBusy("sync");
@@ -268,98 +193,6 @@ export function LocalPanel({ repo, onPushed }: { repo: Repo; onPushed?: () => vo
     }
   }
 
-  async function handleOpenFile(path: string) {
-    if (!handle) return;
-    setError(null);
-    setPreviewPath(path);
-    setPreviewHtml(null);
-    setPreviewBytes(null);
-    setPreviewError(null);
-    setPreviewMode("document");
-    setEditorChanges(null);
-    setEditorError(null);
-    // mammoth can't read legacy .doc files in the browser; the Remote tab
-    // (which converts on the server) can.
-    if (fileKind(path) === "word" && !isPreviewableDocument(path)) {
-      setPreviewError("not-supported");
-      return;
-    }
-    setPreviewLoading(true);
-    try {
-      const fs = new FsaFs(handle, repo);
-      const data = (await fs.promises.readFile(path)) as Uint8Array;
-      if (isPreviewableDocument(path)) setPreviewHtml(await docxBytesToHtml(data));
-      else setPreviewBytes(data);
-    } catch (e: any) {
-      setPreviewError(e.message);
-    } finally {
-      setPreviewLoading(false);
-    }
-  }
-
-  async function handlePreviewModeChange(mode: "document" | "changes") {
-    setPreviewMode(mode);
-    if (mode === "changes" && previewPath) await loadChanges(previewPath);
-  }
-
-  /** The origin PR's redline for this file — or, on a branch with no PR,
-   * the default branch's version of it, unmarked — with whatever the file
-   * on disk has changed since then overlaid as the user's own edits. */
-  async function loadChanges(path: string) {
-    if (!handle) return;
-    setEditorLoading(true);
-    setEditorError(null);
-    setEditorChanges(null);
-    try {
-      const fs = new FsaFs(handle, repo);
-      const [detail, head, bytes] = await Promise.all([
-        originPr ? api.getPr(repo.id, originPr.id) : null,
-        // 404s when the file doesn't exist in that version.
-        api.getPreview(repo.id, originPr ? originPr.head_sha : repo.default_branch, path).catch(() => null),
-        fs.promises.readFile(path) as Promise<Uint8Array>,
-      ]);
-      const headText = head ? htmlToNumberedText(head.html) : "";
-      const currentText = htmlToNumberedText(await docxBytesToHtml(bytes));
-      // A file the PR didn't touch has no redline: all of it is unchanged.
-      const prChanges = detail?.diffs.find((d) => d.path === path)?.redline.changes ?? unchangedText(headText);
-      const changes = overlayLocalEdits(prChanges, headText, currentText);
-      if (!changes) throw new Error("The redline doesn't line up with its version of this file.");
-      setEditorChanges(changes);
-    } catch (e: any) {
-      setEditorError(e.message);
-    } finally {
-      setEditorLoading(false);
-    }
-  }
-
-  async function handleSaveEdits(original: EditorContent, edited: EditorContent) {
-    if (!handle || !previewPath) return;
-    const fs = new FsaFs(handle, repo);
-    const bytes = (await fs.promises.readFile(previewPath)) as Uint8Array;
-    await fs.promises.writeFile(previewPath, await saveEditsToDocx(bytes, original, edited));
-    await refreshStatus(handle);
-  }
-
-  async function handleDownloadFile(path: string) {
-    if (!handle) return;
-    setError(null);
-    try {
-      const fs = new FsaFs(handle, repo);
-      const data = (await fs.promises.readFile(path)) as Uint8Array;
-      const blob = new Blob([new Uint8Array(data)]);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = path.split("/").pop() || path;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
-    } catch (e: any) {
-      setError(e.message);
-    }
-  }
-
   async function handleCreateBranch(e: React.FormEvent) {
     e.preventDefault();
     if (!handle || !newBranchName.trim() || !newBranchFrom) return;
@@ -378,7 +211,8 @@ export function LocalPanel({ repo, onPushed }: { repo: Repo; onPushed?: () => vo
     }
   }
 
-  const showChanges = previewMode === "changes";
+  const changeByPath = new Map(changes.map((c) => [c.path, c.change]));
+  const deleted = changes.filter((c) => c.change === "deleted");
 
   if (!SUPPORTED) {
     return (
@@ -504,31 +338,6 @@ export function LocalPanel({ repo, onPushed }: { repo: Repo; onPushed?: () => vo
         </form>
       )}
 
-      <div className="card">
-        <h3 style={{ marginTop: 0 }}>Commit</h3>
-        <textarea
-          rows={2}
-          placeholder='Commit message (equivalent to git add . && git commit -m "...")'
-          value={commitMessage}
-          onChange={(e) => setCommitMessage(e.target.value)}
-        />
-        <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-          <button className="primary" onClick={handleCommit} disabled={busy !== null || !commitMessage.trim()}>
-            {busy === "commit" ? "Committing…" : "Add & Commit"}
-          </button>
-          <button onClick={handlePush} disabled={busy !== null || !status.currentBranch}>
-            {busy === "push" ? "Pushing…" : `Push ${status.currentBranch ?? ""}`}
-          </button>
-        </div>
-        {status.currentBranch === repo.default_branch && !repo.canPush && (
-          <p style={{ color: "var(--muted)", fontSize: 13, marginBottom: 0 }}>
-            {user
-              ? `Only the owner and collaborators can push to ${repo.default_branch}. Create a branch for your changes; pushing it opens a pull request.`
-              : "Sign in to push."}
-          </p>
-        )}
-      </div>
-
       {error && <p style={{ color: "var(--danger)" }}>{error}</p>}
       {syncMsg && <p style={{ color: "var(--muted)", fontSize: 13 }}>{syncMsg}</p>}
 
@@ -538,88 +347,46 @@ export function LocalPanel({ repo, onPushed }: { repo: Repo; onPushed?: () => vo
         </h3>
 
         {treeError && <p style={{ color: "var(--danger)" }}>{treeError}</p>}
-        {!treeError && tree.length === 0 && <p>No files on this branch yet.</p>}
-        {tree.map((entry) => (
-          <div
-            className="repo-row"
-            key={entry.path}
-            onClick={() => handleOpenFile(entry.path)}
-            style={{ cursor: "pointer", background: previewPath === entry.path ? "var(--card-alt, rgba(127,127,127,0.08))" : undefined }}
-          >
-            <div>
-              <span className="mono">{entry.path}</span>
-              <div style={{ color: "var(--muted)", fontSize: 12 }}>
-                {formatBytes(entry.size)}
-                {entry.mtimeMs > 0 && <> · {new Date(entry.mtimeMs).toLocaleString()}</>}
+        {!treeError && tree.length === 0 && deleted.length === 0 && <p>No files on this branch yet.</p>}
+        {tree.map((entry) => {
+          const href = `/repos/${repo.id}/local?path=${encodeURIComponent(entry.path)}`;
+          const change = changeByPath.get(entry.path);
+          return (
+            <div className="repo-row" key={entry.path}>
+              <div>
+                <Link to={href} className="mono">
+                  {entry.path}
+                </Link>
+                {change && <span className={`change-tag ${change}`} style={{ marginLeft: 8 }}>{change}</span>}
+                <div style={{ color: "var(--muted)", fontSize: 12 }}>
+                  {formatBytes(entry.size)}
+                  {entry.mtimeMs > 0 && <> · {new Date(entry.mtimeMs).toLocaleString()}</>}
+                </div>
               </div>
+              <Link to={href}>
+                <button>Open</button>
+              </Link>
+            </div>
+          );
+        })}
+        {deleted.map((c) => (
+          <div className="repo-row" key={c.path}>
+            <div>
+              <span className="mono" style={{ textDecoration: "line-through", opacity: 0.7 }}>
+                {c.path}
+              </span>
+              <span className="change-tag deleted" style={{ marginLeft: 8 }}>deleted</span>
+              <div style={{ color: "var(--muted)", fontSize: 12 }}>Commit the deletion from any file's Add &amp; Commit.</div>
             </div>
           </div>
         ))}
+        {changes.length > 0 && (
+          <p style={{ color: "var(--muted)", fontSize: 13, marginBottom: 0 }}>
+            {changes.length} uncommitted change{changes.length === 1 ? "" : "s"}. Open a file and use Add &amp; Commit to
+            commit and push.
+          </p>
+        )}
       </div>
-
-      {previewPath && (
-        <div className="card">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: 8 }}>
-            <strong className="mono" style={{ fontSize: 16 }}>
-              {previewPath}
-            </strong>
-            <div style={{ display: "flex", gap: 8 }}>
-              {isPreviewableDocument(previewPath) && (
-                <select
-                  value={previewMode}
-                  onChange={(e) => handlePreviewModeChange(e.target.value as "document" | "changes")}
-                  style={{ width: "auto" }}
-                >
-                  <option value="document">Document</option>
-                  <option value="changes">
-                    {originPr
-                      ? `PR changes (${originPr.branch} → ${originPr.base_branch ?? originPr.target_branch})`
-                      : `Edit (changes from ${repo.default_branch})`}
-                  </option>
-                </select>
-              )}
-              <button onClick={() => handleDownloadFile(previewPath)}>Download</button>
-              <button onClick={() => setPreviewPath(null)}>Close</button>
-            </div>
-          </div>
-
-          {showChanges && (
-            <div style={{ marginTop: 12 }}>
-              {editorLoading && <p>Loading changes...</p>}
-              {editorError && <p style={{ color: "var(--danger)" }}>Couldn't open the editor: {editorError}</p>}
-              {editorChanges && <RedlineEditor changes={editorChanges} onSave={handleSaveEdits} />}
-            </div>
-          )}
-
-          {!showChanges && previewLoading && <p>Loading preview...</p>}
-
-          {!showChanges && !previewLoading && previewError === "not-supported" && (
-            <p style={{ color: "var(--muted)" }}>
-              Legacy <code className="mono">.doc</code> files can't be previewed from your local folder. Push it and
-              open it from the Remote tab, or use Download above to open it in Word.
-            </p>
-          )}
-
-          {!showChanges && !previewLoading && !previewError && previewBytes && (
-            <div style={{ marginTop: 12 }}>
-              <FileViewer path={previewPath} source={{ bytes: previewBytes }} />
-            </div>
-          )}
-
-          {!showChanges && !previewLoading && previewError && previewError !== "not-supported" && (
-            <div>
-              <p style={{ color: "var(--danger)" }}>Couldn't render a preview: {previewError}</p>
-              <p style={{ color: "var(--muted)", fontSize: 13 }}>Use Download above to open it in Word instead.</p>
-            </div>
-          )}
-
-          {!showChanges && !previewLoading && !previewError && previewHtml !== null && (
-            <div className="formatted-view">
-              <div dangerouslySetInnerHTML={{ __html: previewHtml }} />
-            </div>
-          )}
-        </div>
-      )}
     </div>
   );
 }

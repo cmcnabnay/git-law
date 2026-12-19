@@ -18,16 +18,28 @@ const USER_CLASS = "user-ins";
 export function RedlineEditor({
   changes,
   onSave,
+  onDirtyChange,
+  page = false,
 }: {
   changes: EditableChange[];
   /** `original` is the text the editor opened with (what the file holds). */
   onSave: (original: EditorContent, edited: EditorContent) => Promise<void>;
+  /** Told whenever the editor gains or loses unsaved edits. */
+  onDirtyChange?: (dirty: boolean) => void;
+  /** Lay the text out on a white page, like Word, instead of in a box. */
+  page?: boolean;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const originalRef = useRef<EditorContent>({ paragraphs: [], rows: [] });
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
+  // Accept/Reject only mean something when the text carries a PR's marks.
+  const hasPrMarks = changes.some((c) => (c.added || c.removed) && !c.user);
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function reset() {
     const root = rootRef.current;
@@ -220,15 +232,24 @@ export function RedlineEditor({
   return (
     <div>
       <div className="redline-editor-toolbar">
-        <button onMouseDown={keepSelection} onClick={() => applyToSelection("accept")}>
-          Accept
-        </button>
-        <button onMouseDown={keepSelection} onClick={() => applyToSelection("reject")}>
-          Reject
-        </button>
-        <span className="redline-editor-legend">
-          <ins>PR insertion</ins> <del>PR deletion</del> <span className={USER_CLASS}>your edit</span>
-        </span>
+        {hasPrMarks ? (
+          <>
+            <button onMouseDown={keepSelection} onClick={() => applyToSelection("accept")}>
+              Accept
+            </button>
+            <button onMouseDown={keepSelection} onClick={() => applyToSelection("reject")}>
+              Reject
+            </button>
+            <span className="redline-editor-legend">
+              <ins>PR insertion</ins> <del>PR deletion</del> <span className={USER_CLASS}>your edit</span>
+            </span>
+          </>
+        ) : (
+          <span className="redline-editor-legend">
+            Click on the page and type. <span className={USER_CLASS}>Highlighted</span> text differs from the
+            version you're comparing against.
+          </span>
+        )}
         <span style={{ flex: 1 }} />
         <button onClick={reset} disabled={saving || !dirty}>
           Discard edits
@@ -244,7 +265,7 @@ export function RedlineEditor({
       )}
       <div
         ref={rootRef}
-        className="redline redline-editor"
+        className={page ? "redline redline-editor word-page" : "redline redline-editor"}
         contentEditable
         suppressContentEditableWarning
         spellCheck

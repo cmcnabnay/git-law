@@ -1,0 +1,528 @@
+import { useCallback, useEffect, useState } from "react";
+import { Link, useParams, useSearchParams } from "react-router-dom";
+import { api, type PullRequest, type Repo } from "../api/client.js";
+import { useSetRepoHeaderName } from "../context/repoHeader.js";
+import { useAuth } from "../context/auth.js";
+import { FsaFs } from "../local/fsaFs.js";
+import { loadDirHandle, queryReadWritePermission, requestReadWritePermission } from "../local/handleStore.js";
+import {
+  addAndCommit,
+  currentBranch,
+  getChangedFiles,
+  hasUnpushedCommits,
+  pushBranch,
+  type ChangedFile,
+} from "../local/localGit.js";
+import { docxBytesToHtml, isPreviewableDocument } from "../local/docxPreview.js";
+import { FileViewer, fileKind } from "../components/FileViewer.js";
+import { WordDocumentView } from "../components/WordDocumentView.js";
+import { CommitDialog } from "../components/CommitDialog.js";
+import { RedlineEditor } from "../components/RedlineEditor.js";
+// Deep imports: browser-safe modules only (see docxPreview.ts).
+import { htmlToNumberedText } from "@gitlaw/core/src/diff/numberedText.js";
+import { overlayLocalEdits, unchangedText, type EditableChange } from "@gitlaw/core/src/diff/editableRedline.js";
+import { saveEditsToDocx, type EditorContent } from "@gitlaw/core/src/diff/docxPatch.js";
+
+/**
+ * One file from the linked local folder, on its own page: shown the way
+ * its program would show it (a .docx as Word pages), with Edit (Save /
+ * Discard write the file on disk, on the checked-out branch) and Add &
+ * Commit (a pop-up that commits, and can push).
+ */
+
+type Access = "checking" | "unlinked" | "needs-permission" | "ready";
+
+/** Turns the server's push refusals into something actionable. */
+function pushErrorMessage(err: any, branch: string): string {
+  const message = String(err?.message ?? err);
+  if (err?.data?.statusCode === 401 || /\b401\b/.test(message)) {
+    return "Sign in to push: pushing needs a Git Law account.";
+  }
+  if (err?.code === "GitPushError" && /declined/i.test(message)) {
+    return `Only the repo's owner and collaborators can push to ${branch}. Create a new branch from the Local tab, commit there and push it: it will open as a pull request.`;
+  }
+  return message;
+}
+
+function isTextFile(path: string, bytes: Uint8Array): boolean {
+  const kind = fileKind(path);
+  if (kind !== "text" && kind !== "markdown") return false;
+  if (bytes.subarray(0, 8000).includes(0)) return false;
+  try {
+    new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function LocalFilePage() {
+  const { repoId } = useParams<{ repoId: string }>();
+  const [searchParams] = useSearchParams();
+  const path = searchParams.get("path") ?? "";
+  const { user } = useAuth();
+
+  const [repo, setRepo] = useState<Repo | null>(null);
+  const [access, setAccess] = useState<Access>("checking");
+  const [handle, setHandle] = useState<FileSystemDirectoryHandle | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const [branch, setBranch] = useState<string | null>(null);
+  const [changes, setChanges] = useState<ChangedFile[]>([]);
+  const [unpushed, setUnpushed] = useState(false);
+  const [originPr, setOriginPr] = useState<PullRequest | null>(null);
+
+  const [bytes, setBytes] = useState<Uint8Array | null>(null);
+  const [missing, setMissing] = useState(false);
+
+  const [editing, setEditing] = useState(false);
+  const [editorDirty, setEditorDirty] = useState(false);
+  const [editorChanges, setEditorChanges] = useState<EditableChange[] | null>(null);
+  const [editorLoading, setEditorLoading] = useState(false);
+  const [editorError, setEditorError] = useState<string | null>(null);
+
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [dialogBusy, setDialogBusy] = useState<"commit" | "push" | null>(null);
+  const [dialogError, setDialogError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useSetRepoHeaderName(repo?.name ?? null);
+
+  useEffect(() => {
+    if (!repoId) return;
+    api.getRepo(repoId).then(setRepo).catch((e) => setError(e.message));
+  }, [repoId]);
+
+  const fsFor = useCallback((h: FileSystemDirectoryHandle) => new FsaFs(h, repo!), [repo]);
+
+  /** Re-reads the branch, what's changed, and this file's bytes. */
+  const refresh = useCallback(
+    async (h: FileSystemDirectoryHandle) => {
+      if (!repo) return;
+      const fs = fsFor(h);
+      const b = await currentBranch(fs);
+      setBranch(b);
+      const [changed, ahead] = await Promise.all([getChangedFiles(fs), b ? hasUnpushedCommits(fs, b) : false]);
+      setChanges(changed);
+      setUnpushed(ahead);
+      try {
+        setBytes((await fs.promises.readFile(path)) as Uint8Array);
+        setMissing(false);
+      } catch (e: any) {
+        if (e?.code === "ENOENT" || e?.name === "NotFoundError") {
+          setBytes(null);
+          setMissing(true);
+        } else throw e;
+      }
+      return b;
+    },
+    [repo, path, fsFor]
+  );
+
+  useEffect(() => {
+    if (!repo) return;
+    let cancelled = false;
+    (async () => {
+      const stored = await loadDirHandle(repo.id);
+      if (cancelled) return;
+      if (!stored) return setAccess("unlinked");
+      setHandle(stored);
+      if ((await queryReadWritePermission(stored)) !== "granted") return setAccess("needs-permission");
+      setAccess("ready");
+    })().catch((e) => setError(e.message));
+    return () => {
+      cancelled = true;
+    };
+  }, [repo]);
+
+  useEffect(() => {
+    if (access !== "ready" || !handle || !repo) return;
+    setEditing(false);
+    setError(null);
+    refresh(handle)
+      .then(async (b) => {
+        // The PR this branch revises, if any: Edit shows that PR's redline.
+        const origin = b ? await api.getBranchOrigin(repo.id, b).catch(() => ({ pr: null })) : { pr: null };
+        setOriginPr(origin.pr);
+      })
+      .catch((e) => setError(e.message));
+  }, [access, handle, repo, path, refresh]);
+
+  async function handleGrantAccess() {
+    if (!handle) return;
+    setError(null);
+    try {
+      if ((await requestReadWritePermission(handle)) === "granted") setAccess("ready");
+      else setError("Access was not granted: this page can't read the file without it.");
+    } catch (e: any) {
+      setError(e.message);
+    }
+  }
+
+  const kind = fileKind(path);
+  const isDocx = isPreviewableDocument(path);
+  const isLegacyDoc = kind === "word" && !isDocx;
+  const isText = bytes !== null && isTextFile(path, bytes);
+  const canEdit = bytes !== null && (isDocx || isText);
+  const fileChange = changes.find((c) => c.path === path)?.change ?? null;
+  const fileName = path.split("/").pop() || path;
+
+  const pushBlockedReason = !user
+    ? "Sign in to push: pushing needs a Git Law account. You can still commit."
+    : branch === repo?.default_branch && !repo?.canPush
+      ? `Only the owner and collaborators can push to ${branch}. You can still commit here; to share your changes, create a branch from the Local tab and commit there. Pushing it opens a pull request.`
+      : null;
+
+  /** The text Edit opens with: the PR's redline for this file (when the
+   * branch revises a PR), or else the default branch's version, with what
+   * the file on disk has changed since then shown as the user's edits. */
+  async function startEditing() {
+    if (!handle || !repo || !bytes) return;
+    setNotice(null);
+    setEditing(true);
+    setEditorDirty(false);
+    if (!isDocx) return;
+    setEditorLoading(true);
+    setEditorError(null);
+    setEditorChanges(null);
+    try {
+      const [detail, head] = await Promise.all([
+        originPr ? api.getPr(repo.id, originPr.id) : null,
+        // 404s when the file doesn't exist in that version.
+        api.getPreview(repo.id, originPr ? originPr.head_sha : repo.default_branch, path).catch(() => null),
+      ]);
+      const headText = head ? htmlToNumberedText(head.html) : "";
+      const currentText = htmlToNumberedText(await docxBytesToHtml(bytes));
+      const prChanges = detail?.diffs.find((d) => d.path === path)?.redline.changes ?? unchangedText(headText);
+      const merged = overlayLocalEdits(prChanges, headText, currentText);
+      if (!merged) throw new Error("The redline doesn't line up with its version of this file.");
+      setEditorChanges(merged);
+    } catch (e: any) {
+      setEditorError(e.message);
+    } finally {
+      setEditorLoading(false);
+    }
+  }
+
+  function stopEditing() {
+    if (editorDirty) {
+      setNotice("Save or discard your edits before closing the editor.");
+      return;
+    }
+    setNotice(null);
+    setEditing(false);
+  }
+
+  async function saveDocx(original: EditorContent, edited: EditorContent) {
+    if (!handle) return;
+    const fs = fsFor(handle);
+    const current = (await fs.promises.readFile(path)) as Uint8Array;
+    await fs.promises.writeFile(path, await saveEditsToDocx(current, original, edited));
+    await refresh(handle);
+  }
+
+  async function saveText(text: string) {
+    if (!handle) return;
+    await fsFor(handle).promises.writeFile(path, new TextEncoder().encode(text));
+    await refresh(handle);
+  }
+
+  function handleDownload() {
+    if (!bytes) return;
+    const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)]));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+
+  function openDialog() {
+    setDialogError(null);
+    setNotice(editorDirty ? "You have unsaved edits: Save them first if you want them in this commit." : null);
+    setDialogOpen(true);
+  }
+
+  async function doPush(h: FileSystemDirectoryHandle, b: string): Promise<boolean> {
+    try {
+      return await pushBranch(fsFor(h), b);
+    } catch (err: any) {
+      throw new Error(pushErrorMessage(err, b));
+    }
+  }
+
+  async function handleCommit(message: string, paths: string[], push: boolean) {
+    if (!handle || !branch) return;
+    setDialogError(null);
+    setDialogBusy("commit");
+    let committed = false;
+    try {
+      await addAndCommit(fsFor(handle), message, user?.display_name, paths);
+      committed = true;
+      let pushed = false;
+      if (push) {
+        setDialogBusy("push");
+        pushed = await doPush(handle, branch);
+      }
+      await refresh(handle);
+      setDialogOpen(false);
+      setNotice(
+        `Committed ${paths.length} file${paths.length === 1 ? "" : "s"} to ${branch}` +
+          (push ? (pushed ? ` and pushed ${branch}.` : ". Nothing new to push.") : ". Push it when you're ready.")
+      );
+    } catch (e: any) {
+      if (committed) {
+        // The commit stands; only the push failed. Keep the dialog open on Push.
+        await refresh(handle).catch(() => {});
+        setDialogError(`Committed, but the push failed: ${e.message}`);
+      } else setDialogError(e.message);
+    } finally {
+      setDialogBusy(null);
+    }
+  }
+
+  async function handlePushOnly() {
+    if (!handle || !branch) return;
+    setDialogError(null);
+    setDialogBusy("push");
+    try {
+      const pushed = await doPush(handle, branch);
+      await refresh(handle);
+      setDialogOpen(false);
+      setNotice(pushed ? `Pushed ${branch}.` : `Nothing to push: ${branch} is already up to date on the server.`);
+    } catch (e: any) {
+      setDialogError(e.message);
+    } finally {
+      setDialogBusy(null);
+    }
+  }
+
+  if (!repoId || !path) return <p style={{ color: "var(--danger)" }}>Missing file path.</p>;
+
+  const backHref = `/repos/${repoId}?tab=local`;
+  const back = (
+    <p>
+      <Link to={backHref}>← Back to {repo?.name ?? "repo"} (Local)</Link>
+    </p>
+  );
+
+  if (access === "checking" || !repo) {
+    return (
+      <div>
+        {back}
+        {error ? <p style={{ color: "var(--danger)" }}>{error}</p> : <p>Loading...</p>}
+      </div>
+    );
+  }
+
+  if (access === "unlinked") {
+    return (
+      <div>
+        {back}
+        <div className="card">
+          <p style={{ margin: 0 }}>
+            No local folder is linked to this repo in this browser. Link one from the{" "}
+            <Link to={backHref}>Local tab</Link>.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (access === "needs-permission") {
+    return (
+      <div>
+        {back}
+        <div className="card">
+          <h3 style={{ marginTop: 0 }}>Reconnect to {handle?.name}</h3>
+          <p style={{ color: "var(--muted)", fontSize: 13 }}>Your browser needs you to confirm access to this folder again.</p>
+          <button className="primary" onClick={handleGrantAccess}>
+            Grant access
+          </button>
+          {error && <p style={{ color: "var(--danger)" }}>{error}</p>}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      {back}
+
+      <div className="card file-header">
+        <div>
+          <strong className="mono" style={{ fontSize: 16 }}>
+            {path}
+          </strong>
+          <div style={{ color: "var(--muted)", fontSize: 13, marginTop: 4 }}>
+            on <span className="mono">{branch ?? "(no branch)"}</span> in <span className="mono">{handle?.name}</span>
+            {fileChange && (
+              <>
+                {" "}
+                · <span className={`change-tag ${fileChange}`}>{fileChange === "added" ? "new, uncommitted" : `${fileChange}, uncommitted`}</span>
+              </>
+            )}
+            {!fileChange && changes.length > 0 && <> · {changes.length} other uncommitted file{changes.length === 1 ? "" : "s"}</>}
+            {unpushed && <> · unpushed commits</>}
+          </div>
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          {canEdit &&
+            (editing ? (
+              <button onClick={stopEditing}>Close editor</button>
+            ) : (
+              <button onClick={startEditing}>Edit</button>
+            ))}
+          <button className="primary" onClick={openDialog} disabled={!branch}>
+            Add &amp; Commit
+          </button>
+          <button onClick={handleDownload} disabled={!bytes}>
+            Download
+          </button>
+        </div>
+      </div>
+
+      {error && <p style={{ color: "var(--danger)" }}>{error}</p>}
+      {notice && <p className="notice">{notice}</p>}
+
+      {missing && (
+        <div className="card">
+          <p style={{ margin: 0 }}>
+            <span className="mono">{path}</span> isn't in the folder on this branch
+            {fileChange === "deleted" ? " (it was deleted; Add & Commit records the deletion)" : ""}.
+          </p>
+        </div>
+      )}
+
+      {bytes && !editing && (
+        <div className={isDocx ? "" : "card"}>
+          {isDocx && <WordDocumentView bytes={bytes} />}
+          {isLegacyDoc && (
+            <p style={{ color: "var(--muted)", margin: 0 }}>
+              Legacy <code className="mono">.doc</code> files can't be shown from your local folder. Push it and open it
+              from the Remote tab, or Download it to open it in Word.
+            </p>
+          )}
+          {!isDocx && !isLegacyDoc && <FileViewer path={path} source={{ bytes }} />}
+        </div>
+      )}
+
+      {bytes && editing && isDocx && (
+        <div className="word-edit">
+          {originPr && (
+            <p style={{ color: "var(--muted)", fontSize: 13, marginTop: 0 }}>
+              Editing against pull request #{originPr.id} ({originPr.branch} →{" "}
+              {originPr.base_branch ?? originPr.target_branch}): accept or reject its changes, or type your own.
+            </p>
+          )}
+          {editorLoading && <p>Opening the editor…</p>}
+          {editorError && <p style={{ color: "var(--danger)" }}>Couldn't open the editor: {editorError}</p>}
+          {editorChanges && (
+            <RedlineEditor changes={editorChanges} onSave={saveDocx} onDirtyChange={setEditorDirty} page />
+          )}
+          <p style={{ color: "var(--muted)", fontSize: 12 }}>
+            Save writes your edits into the file in your folder, keeping the document's formatting. Nothing is
+            committed until you use Add &amp; Commit.
+          </p>
+        </div>
+      )}
+
+      {bytes && editing && isText && (
+        <TextEditor key={path} initial={new TextDecoder().decode(bytes)} onSave={saveText} onDirtyChange={setEditorDirty} />
+      )}
+
+      {dialogOpen && branch && (
+        <CommitDialog
+          branch={branch}
+          changes={changes}
+          currentPath={path}
+          pushBlockedReason={pushBlockedReason}
+          hasUnpushed={unpushed}
+          busy={dialogBusy}
+          error={dialogError}
+          onCommit={handleCommit}
+          onPush={handlePushOnly}
+          onClose={() => setDialogOpen(false)}
+        />
+      )}
+    </div>
+  );
+}
+
+/** A plain-text file in an editor pane with line numbers. Save writes it to
+ * the folder; Discard goes back to what was last saved. */
+function TextEditor({
+  initial,
+  onSave,
+  onDirtyChange,
+}: {
+  initial: string;
+  onSave: (text: string) => Promise<void>;
+  onDirtyChange: (dirty: boolean) => void;
+}) {
+  const [saved, setSaved] = useState(initial);
+  const [text, setText] = useState(initial);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
+  const dirty = text !== saved;
+  const lineCount = text.split("\n").length;
+
+  useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
+
+  async function save() {
+    setSaving(true);
+    setMessage(null);
+    try {
+      await onSave(text);
+      setSaved(text);
+      setMessage({ error: false, text: "Saved to the file on disk." });
+    } catch (e: any) {
+      setMessage({ error: true, text: e.message });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="card">
+      <div className="redline-editor-toolbar">
+        <span style={{ color: "var(--muted)", fontSize: 13 }}>
+          {lineCount} line{lineCount === 1 ? "" : "s"}
+          {dirty ? " · unsaved" : ""}
+        </span>
+        <span style={{ flex: 1 }} />
+        <button onClick={() => setText(saved)} disabled={saving || !dirty}>
+          Discard edits
+        </button>
+        <button className="primary" onClick={save} disabled={saving || !dirty}>
+          {saving ? "Saving…" : "Save"}
+        </button>
+      </div>
+      {message && (
+        <p style={{ color: message.error ? "var(--danger)" : "var(--success)", fontSize: 13, margin: "0 0 8px" }}>
+          {message.text}
+        </p>
+      )}
+      <div className="text-editor">
+        <pre className="text-editor-gutter" aria-hidden="true">
+          {Array.from({ length: lineCount }, (_, i) => i + 1).join("\n")}
+        </pre>
+        <textarea
+          value={text}
+          rows={lineCount + 1}
+          spellCheck={false}
+          wrap="off"
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if ((e.metaKey || e.ctrlKey) && e.key === "s") {
+              e.preventDefault();
+              if (dirty && !saving) save();
+            }
+          }}
+        />
+      </div>
+    </div>
+  );
+}

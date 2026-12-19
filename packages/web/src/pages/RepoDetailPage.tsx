@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, type Repo, type PullRequest, type TreeEntry } from "../api/client.js";
 import { useSetRepoHeaderName } from "../context/repoHeader.js";
 import { useAuth } from "../context/auth.js";
@@ -139,7 +139,12 @@ export function RepoDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [treeError, setTreeError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [tab, setTab] = useState<Tab>("remote");
+  // The tab lives in the URL (?tab=local) so a file page's Back link, or a
+  // reload, lands on the same tab.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tabParam = searchParams.get("tab");
+  const tab: Tab = tabParam === "local" || tabParam === "prs" || tabParam === "settings" ? tabParam : "remote";
+  const setTab = (t: Tab) => setSearchParams(t === "remote" ? {} : { tab: t }, { replace: true });
   const [showClone, setShowClone] = useState(false);
 
   function load() {
@@ -213,7 +218,7 @@ export function RepoDetailPage() {
         )}
       </div>
 
-      {tab === "local" && <LocalPanel repo={repo} onPushed={load} />}
+      {tab === "local" && <LocalPanel repo={repo} />}
 
       {tab === "remote" && (
         <div>

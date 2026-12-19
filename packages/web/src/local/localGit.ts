@@ -119,32 +119,68 @@ async function commitAuthor(fs: FsaFs, fallbackName?: string): Promise<GitIdenti
   };
 }
 
-/** `git add -A && git commit -m <message>` on whatever branch is currently
- * checked out. Throws instead of committing when there's nothing staged.
+export type FileChange = "added" | "modified" | "deleted";
+
+export interface ChangedFile {
+  path: string;
+  change: FileChange;
+}
+
+/** Every file that differs from the last commit, like `git status`. */
+export async function getChangedFiles(fs: FsaFs): Promise<ChangedFile[]> {
+  const matrix = await git.statusMatrix({ fs, dir: DIR });
+  const out: ChangedFile[] = [];
+  for (const [path, head, workdir, stage] of matrix) {
+    if (head === 1 && workdir === 1 && stage === 1) continue; // unchanged
+    if (head === 0 && workdir === 0) continue; // staged then deleted: nothing to commit
+    out.push({ path, change: head === 0 ? "added" : workdir === 0 ? "deleted" : "modified" });
+  }
+  return out;
+}
+
+/** `git add <paths> && git commit -m <message>` on whatever branch is
+ * checked out: just the given files, or every changed file when `paths`
+ * is left out (`git add -A`). Throws instead of committing when none of
+ * them has changed.
  *
  * The author is passed explicitly rather than left for isomorphic-git to
  * look up, because the settings it would read may be the browser's
  * stand-in for .git/config (Chrome refuses the real one): the repo's
  * `user.name`/`user.email` if set, else `fallbackName` (the signed-in Git
  * Law account), else a placeholder. */
-export async function addAndCommitAll(fs: FsaFs, message: string, fallbackName?: string): Promise<{ sha: string }> {
-  const matrix = await git.statusMatrix({ fs, dir: DIR });
-  let changed = false;
-  for (const [filepath, head, workdir, stage] of matrix) {
-    if (head === 1 && workdir === 1 && stage === 1) continue; // already clean
-    changed = true;
-    if (workdir === 0) {
-      await git.remove({ fs, dir: DIR, filepath });
-    } else {
-      await git.add({ fs, dir: DIR, filepath });
-    }
+export async function addAndCommit(
+  fs: FsaFs,
+  message: string,
+  fallbackName?: string,
+  paths?: string[]
+): Promise<{ sha: string }> {
+  const wanted = paths ? new Set(paths) : null;
+  const changed = (await getChangedFiles(fs)).filter((f) => !wanted || wanted.has(f.path));
+  if (changed.length === 0) {
+    throw new Error("Nothing to commit: none of these files has changed.");
   }
-  if (!changed) {
-    throw new Error("Nothing to commit — working tree is clean.");
+  for (const f of changed) {
+    if (f.change === "deleted") await git.remove({ fs, dir: DIR, filepath: f.path });
+    else await git.add({ fs, dir: DIR, filepath: f.path });
   }
   const author = await commitAuthor(fs, fallbackName);
   const sha = await git.commit({ fs, dir: DIR, message, author, committer: author });
   return { sha };
+}
+
+/** `git add -A && git commit -m <message>`. */
+export async function addAndCommitAll(fs: FsaFs, message: string, fallbackName?: string): Promise<{ sha: string }> {
+  return addAndCommit(fs, message, fallbackName);
+}
+
+/** True when the branch has commits the remote doesn't (as far as the last
+ * fetch or push knows) — what Push would send. */
+export async function hasUnpushedCommits(fs: FsaFs, branch: string): Promise<boolean> {
+  const [local, remote] = await Promise.all([
+    git.resolveRef({ fs, dir: DIR, ref: `refs/heads/${branch}` }).catch(() => null),
+    git.resolveRef({ fs, dir: DIR, ref: `refs/remotes/origin/${branch}` }).catch(() => null),
+  ]);
+  return local !== null && local !== remote;
 }
 
 /** `git push -u origin <branch>` — pushes, then records the same

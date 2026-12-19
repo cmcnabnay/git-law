@@ -417,3 +417,173 @@ input, textarea {
   height: 80vh;
   border: none;
 }
+
+/* Local file page: header with the file's actions. */
+.file-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.notice {
+  font-size: 14px;
+  color: var(--fg);
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+  padding: 8px 12px;
+}
+
+/* Uncommitted-change tags, in the file list, the file page and the commit pop-up. */
+.change-tag {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid currentColor;
+}
+.change-tag.added { color: var(--success); }
+.change-tag.modified { color: #b45309; }
+.change-tag.deleted { color: var(--danger); }
+@media (prefers-color-scheme: dark) {
+  .change-tag.modified { color: #fbbf24; }
+}
+
+/* A .docx shown as Word pages (docx-preview supplies the pages themselves). */
+.word-view { margin-bottom: 16px; }
+
+/* The .docx editor, laid out as one Word page on a gray canvas. The page
+   stays white with black text in dark mode too, as in Word, so the redline
+   colors use their light-mode values on it. */
+.word-edit {
+  background: #808080;
+  border-radius: 8px;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+.word-edit > p { color: #f3f4f6 !important; }
+.word-edit .redline-editor-toolbar {
+  background: var(--bg);
+  border-radius: 6px;
+  padding: 8px;
+}
+.word-edit .redline-editor-toolbar + p {
+  background: var(--bg);
+  border-radius: 6px;
+  padding: 6px 10px;
+  margin: -4px 0 8px !important;
+}
+.redline-editor.word-page {
+  --added-bg: #dcfce7;
+  --added-fg: #166534;
+  --removed-bg: #fee2e2;
+  --removed-fg: #991b1b;
+  --user-bg: #dbeafe;
+  --user-fg: #1e40af;
+  --border: #d1d5db;
+  background: #ffffff;
+  color: #000000;
+  width: 8.5in;
+  max-width: 100%;
+  min-height: 11in;
+  margin: 0 auto;
+  padding: 1in;
+  border: none;
+  border-radius: 0;
+  box-shadow: 0 0 10px rgba(0, 0, 0, 0.5);
+  font-family: Calibri, Carlito, "Segoe UI", Arial, sans-serif;
+  font-size: 11pt;
+  line-height: 1.15;
+  white-space: pre-wrap;
+}
+.redline-editor.word-page:focus { box-shadow: 0 0 0 2px var(--accent), 0 0 10px rgba(0, 0, 0, 0.5); }
+.redline-editor.word-page p { margin: 0 0 8pt; }
+@media (max-width: 900px) {
+  .redline-editor.word-page { padding: 0.5in; min-height: 0; }
+}
+
+/* Plain-text editor: line numbers beside an auto-height textarea. */
+.text-editor {
+  display: flex;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  line-height: 20px;
+}
+.text-editor-gutter {
+  margin: 0;
+  padding: 8px 10px;
+  text-align: right;
+  color: var(--muted);
+  background: var(--card-bg);
+  border-right: 1px solid var(--border);
+  user-select: none;
+  font: inherit;
+  line-height: inherit;
+}
+.text-editor textarea {
+  flex: 1;
+  margin: 0;
+  padding: 8px 12px;
+  border: none;
+  border-radius: 0;
+  outline: none;
+  resize: none;
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: pre;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  line-height: inherit;
+}
+
+/* Modal pop-up (Add & Commit). */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  background: rgba(0, 0, 0, 0.45);
+}
+.modal {
+  position: fixed;
+  z-index: 31;
+  top: 12vh;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 560px;
+  max-width: calc(100vw - 32px);
+  max-height: 76vh;
+  overflow-y: auto;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.35);
+  padding: 20px;
+}
+.modal textarea { width: 100%; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.commit-files {
+  margin-top: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.commit-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+  font-size: 14px;
+  cursor: pointer;
+}
+.commit-file input { width: auto; margin: 0; }

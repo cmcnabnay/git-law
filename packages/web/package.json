@@ -9,6 +9,7 @@
   "dependencies": {
     "@gitlaw/core": "*",
     "buffer": "^5.7.1",
+    "docx-preview": "^0.4.1",
     "dompurify": "^3.5.1",
     "isomorphic-git": "^1.42.2",
     "mammoth": "^1.8.0",

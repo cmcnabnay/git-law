@@ -7,6 +7,7 @@ import { RepoListPage } from "./pages/RepoListPage.js";
 import { RepoDetailPage } from "./pages/RepoDetailPage.js";
 import { PrDetailPage } from "./pages/PrDetailPage.js";
 import { BlobPage } from "./pages/BlobPage.js";
+import { LocalFilePage } from "./pages/LocalFilePage.js";
 import { LoginPage } from "./pages/LoginPage.js";
 import { RepoHeaderProvider, useRepoHeaderName } from "./context/repoHeader.js";
 import { AuthProvider, useAuth } from "./context/auth.js";
@@ -70,6 +71,7 @@ function App() {
             <Route path="/signup" element={<LoginPage mode="signup" />} />
             <Route path="/repos/:repoId" element={<RepoDetailPage />} />
             <Route path="/repos/:repoId/blob" element={<BlobPage />} />
+            <Route path="/repos/:repoId/local" element={<LocalFilePage />} />
             <Route path="/repos/:repoId/prs/:prId" element={<PrDetailPage />} />
           </Routes>
         </div>
