@@ -52,13 +52,13 @@ export function fileKind(path: string): FileKind {
 /** Larger text files are cut off here rather than freezing the page. */
 const MAX_TEXT_BYTES = 2 * 1024 * 1024;
 
-type TextState =
+export type TextState =
   | { status: "text"; text: string; truncated: boolean; size: number }
   | { status: "binary"; size: number };
 
 /** Text only if there are no NUL bytes and it's valid UTF-8, which is
  * roughly how git itself tells text from binary. */
-function decodeText(bytes: Uint8Array): TextState {
+export function decodeText(bytes: Uint8Array): TextState {
   const size = bytes.length;
   const sample = bytes.subarray(0, MAX_TEXT_BYTES);
   if (sample.subarray(0, 8000).includes(0)) return { status: "binary", size };
@@ -70,6 +70,14 @@ function decodeText(bytes: Uint8Array): TextState {
   } catch {
     return { status: "binary", size };
   }
+}
+
+/** "5 lines (4 loc)": every line, and the ones that aren't blank, as
+ * GitHub counts them. */
+export function lineCounts(text: string): { lines: number; loc: number } {
+  const all = text.split(/\r?\n/);
+  if (all.length > 1 && all[all.length - 1] === "") all.pop();
+  return { lines: all.length, loc: all.filter((l) => l.trim() !== "").length };
 }
 
 function TextView({ text }: { text: string }) {
@@ -103,7 +111,17 @@ function MarkdownView({ text }: { text: string }) {
 
 export type FileSource = { url: string } | { bytes: Uint8Array };
 
-export function FileViewer({ path, source }: { path: string; source: FileSource }) {
+/** `view` picks between a rendered preview and the plain source, for files
+ * that have both (markdown); everything else shows the one way it can. */
+export function FileViewer({
+  path,
+  source,
+  view = "preview",
+}: {
+  path: string;
+  source: FileSource;
+  view?: "preview" | "code";
+}) {
   // Effects follow the URL or byte array itself, not the wrapper object, so
   // a caller passing a fresh `{ bytes }` each render doesn't reload forever.
   const url = "url" in source ? source.url : null;
@@ -113,7 +131,6 @@ export function FileViewer({ path, source }: { path: string; source: FileSource 
   const [textState, setTextState] = useState<TextState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [showSource, setShowSource] = useState(false);
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
 
   const isMedia = kind === "image" || kind === "pdf" || kind === "audio" || kind === "video";
@@ -132,7 +149,6 @@ export function FileViewer({ path, source }: { path: string; source: FileSource 
 
   useEffect(() => {
     setTextState(null);
-    setShowSource(false);
     if (isMedia || kind === "word") return;
     if (bytes) {
       setTextState(decodeText(bytes));
@@ -206,7 +222,7 @@ export function FileViewer({ path, source }: { path: string; source: FileSource 
 
   if (textState?.status === "binary") {
     return (
-      <p style={{ color: "var(--muted)", marginBottom: 0 }}>
+      <p className="file-note">
         This is a binary file ({formatBytes(textState.size)}), so it can't be shown as text. Use Download to open it
         in the program it belongs to.
       </p>
@@ -216,16 +232,13 @@ export function FileViewer({ path, source }: { path: string; source: FileSource 
   if (textState?.status === "text") {
     return (
       <div>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 8 }}>
-          <span style={{ color: "var(--muted)", fontSize: 13 }}>
-            {formatBytes(textState.size)}
-            {textState.truncated && ` · only the first ${formatBytes(MAX_TEXT_BYTES)} is shown; download it for the rest`}
-          </span>
-          {kind === "markdown" && (
-            <button onClick={() => setShowSource((v) => !v)}>{showSource ? "Preview" : "Source"}</button>
-          )}
-        </div>
-        {kind === "markdown" && !showSource ? <MarkdownView text={textState.text} /> : <TextView text={textState.text} />}
+        {textState.truncated && (
+          <p className="file-note">
+            Only the first {formatBytes(MAX_TEXT_BYTES)} of this {formatBytes(textState.size)} file is shown. Download it
+            for the rest.
+          </p>
+        )}
+        {kind === "markdown" && view === "preview" ? <MarkdownView text={textState.text} /> : <TextView text={textState.text} />}
       </div>
     );
   }

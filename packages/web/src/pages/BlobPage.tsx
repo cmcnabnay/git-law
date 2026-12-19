@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { useParams, useSearchParams } from "react-router-dom";
 import { api, type Repo } from "../api/client.js";
 import { useSetRepoHeaderName } from "../context/repoHeader.js";
-import { FileViewer, fileKind } from "../components/FileViewer.js";
-import { WordDocumentView } from "../components/WordDocumentView.js";
+import { FileBreadcrumb, FileDisplay } from "../components/FileFrame.js";
 
+/** A file from the server at a given branch or commit, shown GitHub-style. */
 export function BlobPage() {
   const { repoId } = useParams<{ repoId: string }>();
   const [searchParams] = useSearchParams();
@@ -12,17 +12,13 @@ export function BlobPage() {
   const path = searchParams.get("path") ?? "";
 
   const [repo, setRepo] = useState<Repo | null>(null);
-  const [html, setHtml] = useState<string | null>(null);
-  // A .docx is laid out in the browser from its own bytes, like Word would.
-  const [docxBytes, setDocxBytes] = useState<Uint8Array | null>(null);
+  const [bytes, setBytes] = useState<Uint8Array | null>(null);
+  // Legacy .doc only: the server's extracted text (the browser can't read .doc).
+  const [legacyHtml, setLegacyHtml] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
 
-  const isWord = fileKind(path) === "word";
   const lowerPath = path.toLowerCase();
-  const isLegacyDoc = lowerPath.endsWith(".doc") && !lowerPath.endsWith(".docx");
-  // Memoized so the viewer doesn't refetch on every render.
-  const source = useMemo(() => ({ url: repoId ? api.inlineBlobUrl(repoId, ref, path) : "" }), [repoId, ref, path]);
+  const isLegacyDoc = lowerPath.endsWith(".doc");
 
   useEffect(() => {
     if (!repoId) return;
@@ -32,77 +28,55 @@ export function BlobPage() {
   useSetRepoHeaderName(repo?.name ?? null);
 
   useEffect(() => {
-    if (!repoId || !ref || !path || !isWord) return;
+    if (!repoId || !ref || !path) return;
     let cancelled = false;
-    setLoading(true);
+    setBytes(null);
+    setLegacyHtml(null);
     setError(null);
-    setHtml(null);
-    setDocxBytes(null);
-    const load = isLegacyDoc
-      ? api.getPreview(repoId, ref, path).then((r) => !cancelled && setHtml(r.html))
-      : fetch(api.blobUrl(repoId, ref, path))
-          .then(async (res) => {
-            if (!res.ok) throw new Error(`Request failed: ${res.status}`);
-            return new Uint8Array(await res.arrayBuffer());
-          })
-          .then((b) => !cancelled && setDocxBytes(b));
-    load.catch((e) => !cancelled && setError(e.message)).finally(() => !cancelled && setLoading(false));
+    fetch(api.blobUrl(repoId, ref, path))
+      .then(async (res) => {
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}));
+          throw new Error(body.error ?? `Request failed: ${res.status}`);
+        }
+        return new Uint8Array(await res.arrayBuffer());
+      })
+      .then((b) => !cancelled && setBytes(b))
+      .catch((e) => !cancelled && setError(e.message));
+    if (isLegacyDoc) {
+      api
+        .getPreview(repoId, ref, path)
+        .then((r) => !cancelled && setLegacyHtml(r.html))
+        .catch((e) => !cancelled && setError(e.message));
+    }
     return () => {
       cancelled = true;
     };
-  }, [repoId, ref, path, isWord, isLegacyDoc]);
+  }, [repoId, ref, path, isLegacyDoc]);
 
   if (!repoId || !ref || !path) return <p style={{ color: "var(--danger)" }}>Missing ref or path.</p>;
 
   return (
     <div>
-      <p>
-        <Link to={`/repos/${repoId}`}>← Back to {repo?.name ?? "repo"}</Link>
-      </p>
-
-      <div className="card">
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: 8 }}>
-          <div>
-            <strong className="mono" style={{ fontSize: 16 }}>{path}</strong>
-            <div style={{ color: "var(--muted)", fontSize: 13 }}>at {ref}</div>
-          </div>
-          <a href={api.blobUrl(repoId, ref, path)}>
-            <button>Download</button>
-          </a>
-        </div>
-      </div>
-
-      {isWord && !loading && !error && docxBytes && <WordDocumentView bytes={docxBytes} />}
-
-      <div className="card" hidden={isWord && !isLegacyDoc && !loading && !error}>
-        {!isWord && <FileViewer path={path} source={source} />}
-
-        {isWord && loading && <p>Loading preview...</p>}
-
-        {isWord && !loading && error && (
-          <div>
-            <p style={{ color: "var(--danger)" }}>Couldn't render a preview: {error}</p>
-            <p style={{ color: "var(--muted)", fontSize: 13 }}>
-              Use the Download button above to open it in Word or LibreOffice instead.
-            </p>
-          </div>
-        )}
-
-        {isWord && !loading && !error && html !== null && (
-          <div>
-            {isLegacyDoc && (
-              <p style={{ color: "var(--muted)", fontSize: 13, marginTop: 0 }}>
-                This is a legacy <code className="mono">.doc</code> file — showing extracted text only; original
-                formatting (bold, tables, styles) isn't preserved. Convert it to <code className="mono">.docx</code>{" "}
-                for full-fidelity rendering and redline diffs.
+      <FileBreadcrumb branch={ref} repoName={repo?.name ?? "repo"} repoHref={`/repos/${repoId}`} path={path} />
+      <FileDisplay
+        path={path}
+        bytes={bytes}
+        error={error}
+        override={
+          isLegacyDoc && legacyHtml !== null ? (
+            <div style={{ padding: 16 }}>
+              <p className="file-note" style={{ padding: 0 }}>
+                This is a legacy <code>.doc</code> file, so only its text is shown; formatting isn't preserved. Convert
+                it to <code>.docx</code> to see it as Word lays it out.
               </p>
-            )}
-            <div className="formatted-view">
-              <div dangerouslySetInnerHTML={{ __html: html }} />
+              <div className="formatted-view">
+                <div dangerouslySetInnerHTML={{ __html: legacyHtml }} />
+              </div>
             </div>
-          </div>
-        )}
-      </div>
+          ) : undefined
+        }
+      />
     </div>
   );
 }

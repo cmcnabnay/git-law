@@ -364,7 +364,8 @@ input, textarea {
 .code-view .line-number {
   color: var(--muted);
   text-align: right;
-  padding: 0 12px 0 0;
+  padding: 0 16px 0 16px;
+  min-width: 56px;
   user-select: none;
   vertical-align: top;
   width: 1%;
@@ -373,7 +374,9 @@ input, textarea {
 
 .code-view .line-text {
   white-space: pre;
+  padding: 0 16px 0 10px;
 }
+.code-view { line-height: 20px; }
 
 .markdown-view {
   line-height: 1.6;
@@ -587,3 +590,95 @@ input, textarea {
   cursor: pointer;
 }
 .commit-file input { width: auto; margin: 0; }
+
+/* GitHub-style file page: breadcrumb row, then a bordered box with a
+   header bar (view tabs, counts, Raw / Copy / Download, Edit). */
+.file-breadcrumb {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 8px 0 12px;
+}
+.branch-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card-bg);
+}
+.file-crumbs { font-size: 16px; overflow-wrap: anywhere; }
+.file-crumbs a { font-weight: 600; text-decoration: none; }
+.file-crumbs a:hover { text-decoration: underline; }
+.crumb-sep { color: var(--muted); margin: 0 6px; }
+.file-status { display: inline-flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); }
+
+.file-frame {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  margin-bottom: 16px;
+  background: var(--bg);
+}
+.file-frame-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--card-bg);
+  border-bottom: 1px solid var(--border);
+}
+.segmented {
+  display: inline-flex;
+  background: var(--border);
+  border-radius: 7px;
+  padding: 1px;
+}
+.segmented button {
+  border: none;
+  background: transparent;
+  padding: 5px 16px;
+  font-weight: 600;
+  border-radius: 6px;
+}
+.segmented button.active {
+  background: var(--bg);
+  box-shadow: 0 0 0 1px var(--border);
+}
+.segmented button:disabled { opacity: 1; cursor: default; }
+.segmented button.active:disabled { cursor: default; }
+.file-meta {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  color: var(--muted);
+  margin-left: 4px;
+}
+.btn-group { display: inline-flex; }
+.btn-group > button { border-radius: 0; margin-left: -1px; }
+.btn-group > button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+.btn-group > button:last-child { border-radius: 0 6px 6px 0; }
+.btn-group > button:only-child { border-radius: 6px; }
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 7px 9px;
+  line-height: 0;
+}
+.file-frame-header button { font-weight: 500; }
+
+.file-frame-body.is-code { padding: 8px 0; }
+.file-frame-body.is-markdown { padding: 24px 32px; }
+.file-frame-body.is-media { padding: 16px; }
+.file-frame-body.is-edit { padding: 12px; }
+.file-frame-body.is-word { background: #808080; }
+.file-frame-body.is-word .word-view { margin-bottom: 0; }
+.file-frame-body.is-word .file-note { color: #f3f4f6; }
+.file-note { margin: 0; padding: 12px 16px; color: var(--muted); font-size: 14px; }
+.file-frame .word-edit { border-radius: 0; margin-bottom: 0; }
+.text-editor-wrap .redline-editor-toolbar { margin-bottom: 8px; }

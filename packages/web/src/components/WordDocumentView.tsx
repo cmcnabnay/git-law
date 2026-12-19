@@ -13,7 +13,14 @@ import { renderAsync } from "docx-preview";
  *   same-origin iframe, are not rendered;
  * - links are kept only for http(s) and mailto, and open in a new tab.
  */
-export function WordDocumentView({ bytes }: { bytes: Uint8Array }) {
+export function WordDocumentView({
+  bytes,
+  onRendered,
+}: {
+  bytes: Uint8Array;
+  /** Told how many pages the document laid out to. */
+  onRendered?: (pages: number) => void;
+}) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [rendering, setRendering] = useState(true);
@@ -31,7 +38,7 @@ export function WordDocumentView({ bytes }: { bytes: Uint8Array }) {
     const frame = document.createElement("style");
     frame.textContent = `
       :host { display: block; }
-      .docx-wrapper { padding: 24px 0 !important; border-radius: 8px; }
+      .docx-wrapper { padding: 24px 0 !important; }
       .docx-wrapper > section.docx { margin-bottom: 24px !important; }
       a { color: #2563eb; }
     `;
@@ -56,6 +63,7 @@ export function WordDocumentView({ bytes }: { bytes: Uint8Array }) {
     })
       .then(() => {
         if (cancelled) return;
+        onRendered?.(bodyContainer.querySelectorAll("section.docx").length);
         for (const a of Array.from(bodyContainer.querySelectorAll("a"))) {
           const href = a.getAttribute("href") ?? "";
           if (/^(https?:|mailto:)/i.test(href.trim())) {
@@ -72,12 +80,12 @@ export function WordDocumentView({ bytes }: { bytes: Uint8Array }) {
     return () => {
       cancelled = true;
     };
-  }, [bytes]);
+  }, [bytes]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div>
-      {rendering && <p style={{ color: "var(--muted)" }}>Laying out the document…</p>}
-      {error && <p style={{ color: "var(--danger)" }}>Couldn't lay out this document: {error}</p>}
+      {rendering && <p className="file-note">Laying out the document…</p>}
+      {error && <p className="file-note" style={{ color: "var(--danger)" }}>Couldn't lay out this document: {error}</p>}
       <div ref={hostRef} className="word-view" />
     </div>
   );

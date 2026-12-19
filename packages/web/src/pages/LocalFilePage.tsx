@@ -14,8 +14,8 @@ import {
   type ChangedFile,
 } from "../local/localGit.js";
 import { docxBytesToHtml, isPreviewableDocument } from "../local/docxPreview.js";
-import { FileViewer, fileKind } from "../components/FileViewer.js";
-import { WordDocumentView } from "../components/WordDocumentView.js";
+import { fileKind } from "../components/FileViewer.js";
+import { FileBreadcrumb, FileDisplay } from "../components/FileFrame.js";
 import { CommitDialog } from "../components/CommitDialog.js";
 import { RedlineEditor } from "../components/RedlineEditor.js";
 // Deep imports: browser-safe modules only (see docxPreview.ts).
@@ -161,11 +161,9 @@ export function LocalFilePage() {
 
   const kind = fileKind(path);
   const isDocx = isPreviewableDocument(path);
-  const isLegacyDoc = kind === "word" && !isDocx;
   const isText = bytes !== null && isTextFile(path, bytes);
   const canEdit = bytes !== null && (isDocx || isText);
   const fileChange = changes.find((c) => c.path === path)?.change ?? null;
-  const fileName = path.split("/").pop() || path;
 
   const pushBlockedReason = !user
     ? "Sign in to push: pushing needs a Git Law account. You can still commit."
@@ -225,18 +223,6 @@ export function LocalFilePage() {
     if (!handle) return;
     await fsFor(handle).promises.writeFile(path, new TextEncoder().encode(text));
     await refresh(handle);
-  }
-
-  function handleDownload() {
-    if (!bytes) return;
-    const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)]));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = fileName;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
   }
 
   function openDialog() {
@@ -347,90 +333,78 @@ export function LocalFilePage() {
     );
   }
 
+  const statusTag = fileChange ? (
+    <span className={`change-tag ${fileChange}`}>{fileChange === "added" ? "new, uncommitted" : `${fileChange}, uncommitted`}</span>
+  ) : null;
+
+  const editorBody = !bytes ? null : isDocx ? (
+    <div className="word-edit">
+      {originPr && (
+        <p style={{ fontSize: 13, marginTop: 0 }}>
+          Editing against pull request #{originPr.id} ({originPr.branch} →{" "}
+          {originPr.base_branch ?? originPr.target_branch}): accept or reject its changes, or type your own.
+        </p>
+      )}
+      {editorLoading && <p>Opening the editor…</p>}
+      {editorError && <p>Couldn't open the editor: {editorError}</p>}
+      {editorChanges && <RedlineEditor changes={editorChanges} onSave={saveDocx} onDirtyChange={setEditorDirty} page />}
+      <p style={{ fontSize: 12, marginBottom: 0 }}>
+        Save writes your edits into the file in your folder, keeping the document's formatting. Nothing is committed
+        until you use Add &amp; Commit.
+      </p>
+    </div>
+  ) : isText ? (
+    <TextEditor key={path} initial={new TextDecoder().decode(bytes)} onSave={saveText} onDirtyChange={setEditorDirty} />
+  ) : null;
+
   return (
     <div>
-      {back}
-
-      <div className="card file-header">
-        <div>
-          <strong className="mono" style={{ fontSize: 16 }}>
-            {path}
-          </strong>
-          <div style={{ color: "var(--muted)", fontSize: 13, marginTop: 4 }}>
-            on <span className="mono">{branch ?? "(no branch)"}</span> in <span className="mono">{handle?.name}</span>
-            {fileChange && (
-              <>
-                {" "}
-                · <span className={`change-tag ${fileChange}`}>{fileChange === "added" ? "new, uncommitted" : `${fileChange}, uncommitted`}</span>
-              </>
+      <FileBreadcrumb
+        branch={branch}
+        repoName={repo.name}
+        repoHref={backHref}
+        path={path}
+        tag={
+          <span className="file-status">
+            {statusTag}
+            {!fileChange && changes.length > 0 && (
+              <span>{changes.length} other uncommitted file{changes.length === 1 ? "" : "s"}</span>
             )}
-            {!fileChange && changes.length > 0 && <> · {changes.length} other uncommitted file{changes.length === 1 ? "" : "s"}</>}
-            {unpushed && <> · unpushed commits</>}
-          </div>
-        </div>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          {canEdit &&
-            (editing ? (
-              <button onClick={stopEditing}>Close editor</button>
-            ) : (
-              <button onClick={startEditing}>Edit</button>
-            ))}
-          <button className="primary" onClick={openDialog} disabled={!branch}>
-            Add &amp; Commit
-          </button>
-          <button onClick={handleDownload} disabled={!bytes}>
-            Download
-          </button>
-        </div>
-      </div>
+            {unpushed && <span>unpushed commits</span>}
+          </span>
+        }
+      />
 
       {error && <p style={{ color: "var(--danger)" }}>{error}</p>}
       {notice && <p className="notice">{notice}</p>}
 
-      {missing && (
+      {missing ? (
         <div className="card">
           <p style={{ margin: 0 }}>
             <span className="mono">{path}</span> isn't in the folder on this branch
             {fileChange === "deleted" ? " (it was deleted; Add & Commit records the deletion)" : ""}.
           </p>
+          <button className="primary" style={{ marginTop: 12 }} onClick={openDialog} disabled={!branch}>
+            Add &amp; Commit
+          </button>
         </div>
-      )}
-
-      {bytes && !editing && (
-        <div className={isDocx ? "" : "card"}>
-          {isDocx && <WordDocumentView bytes={bytes} />}
-          {isLegacyDoc && (
-            <p style={{ color: "var(--muted)", margin: 0 }}>
-              Legacy <code className="mono">.doc</code> files can't be shown from your local folder. Push it and open it
-              from the Remote tab, or Download it to open it in Word.
-            </p>
-          )}
-          {!isDocx && !isLegacyDoc && <FileViewer path={path} source={{ bytes }} />}
-        </div>
-      )}
-
-      {bytes && editing && isDocx && (
-        <div className="word-edit">
-          {originPr && (
-            <p style={{ color: "var(--muted)", fontSize: 13, marginTop: 0 }}>
-              Editing against pull request #{originPr.id} ({originPr.branch} →{" "}
-              {originPr.base_branch ?? originPr.target_branch}): accept or reject its changes, or type your own.
-            </p>
-          )}
-          {editorLoading && <p>Opening the editor…</p>}
-          {editorError && <p style={{ color: "var(--danger)" }}>Couldn't open the editor: {editorError}</p>}
-          {editorChanges && (
-            <RedlineEditor changes={editorChanges} onSave={saveDocx} onDirtyChange={setEditorDirty} page />
-          )}
-          <p style={{ color: "var(--muted)", fontSize: 12 }}>
-            Save writes your edits into the file in your folder, keeping the document's formatting. Nothing is
-            committed until you use Add &amp; Commit.
-          </p>
-        </div>
-      )}
-
-      {bytes && editing && isText && (
-        <TextEditor key={path} initial={new TextDecoder().decode(bytes)} onSave={saveText} onDirtyChange={setEditorDirty} />
+      ) : (
+        <FileDisplay
+          path={path}
+          bytes={bytes}
+          editing={{
+            available: canEdit,
+            active: editing,
+            onStart: startEditing,
+            onStop: stopEditing,
+            body: editorBody,
+          }}
+          actions={
+            <button className="primary" onClick={openDialog} disabled={!branch}>
+              Add &amp; Commit
+            </button>
+          }
+        />
       )}
 
       {dialogOpen && branch && (
@@ -486,7 +460,7 @@ function TextEditor({
   }
 
   return (
-    <div className="card">
+    <div className="text-editor-wrap">
       <div className="redline-editor-toolbar">
         <span style={{ color: "var(--muted)", fontSize: 13 }}>
           {lineCount} line{lineCount === 1 ? "" : "s"}
