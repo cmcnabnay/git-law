@@ -11,10 +11,14 @@ let db: Database.Database | null = null;
 // schema.sql's CREATE TABLE IF NOT EXISTS only shapes brand-new databases —
 // a database file created before a column was added needs it bolted on
 // explicitly. Add one guarded ALTER TABLE per such column here.
+//
+// The old `participants` table is no longer used (repos now have an owner
+// account instead) but is left in place on databases that have it rather
+// than dropped, so nothing in it is lost.
 function migrate(database: Database.Database): void {
-  const participantColumns = database.prepare(`PRAGMA table_info(participants)`).all() as { name: string }[];
-  if (!participantColumns.some((c) => c.name === "password_hash")) {
-    database.exec(`ALTER TABLE participants ADD COLUMN password_hash TEXT`);
+  const repoColumns = database.prepare(`PRAGMA table_info(repos)`).all() as { name: string }[];
+  if (!repoColumns.some((c) => c.name === "owner_id")) {
+    database.exec(`ALTER TABLE repos ADD COLUMN owner_id TEXT REFERENCES users(id) ON DELETE SET NULL`);
   }
 
   const prColumns = database.prepare(`PRAGMA table_info(pull_requests)`).all() as { name: string }[];

@@ -1,14 +1,33 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, type Repo } from "../api/client.js";
+import { useAuth } from "../context/auth.js";
+
+function RepoRow({ repo }: { repo: Repo }) {
+  return (
+    <div className="repo-row">
+      <div>
+        <Link to={`/repos/${repo.id}`}>
+          {repo.owner && <span className="owner-name">{repo.owner.username} / </span>}
+          <strong>{repo.name}</strong>
+        </Link>
+        <div className="mono">{repo.cloneUrl}</div>
+      </div>
+      <span className="badge open">
+        {repo.openPrCount ?? 0} open PR{repo.openPrCount === 1 ? "" : "s"}
+      </span>
+    </div>
+  );
+}
 
 export function RepoListPage() {
+  const { user } = useAuth();
   const [repos, setRepos] = useState<Repo[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState("");
-  const [participantsText, setParticipantsText] = useState("");
   const [creating, setCreating] = useState(false);
   const [justCreated, setJustCreated] = useState<Repo | null>(null);
 
@@ -21,7 +40,8 @@ export function RepoListPage() {
       .finally(() => setLoading(false));
   }
 
-  useEffect(load, []);
+  // Re-fetch on sign in/out: each repo's isOwner flag depends on who's asking.
+  useEffect(load, [user?.id]);
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -29,19 +49,10 @@ export function RepoListPage() {
     setCreating(true);
     setError(null);
     try {
-      const participants = participantsText
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .map((spec) => {
-          const match = spec.match(/^(.*)<(.+)>$/);
-          if (!match) throw new Error(`Invalid participant "${spec}" — use "Name <email>"`);
-          return { displayName: match[1].trim(), email: match[2].trim() };
-        });
-      const repo = await api.createRepo(name.trim(), participants);
+      const repo = await api.createRepo(name.trim());
       setJustCreated(repo);
       setName("");
-      setParticipantsText("");
+      setShowCreate(false);
       load();
     } catch (e: any) {
       setError(e.message);
@@ -50,10 +61,10 @@ export function RepoListPage() {
     }
   }
 
+  const myRepos = repos.filter((r) => r.isOwner);
+
   return (
     <div>
-      <h2>Repos</h2>
-
       {justCreated && (
         <div className="card">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
@@ -80,40 +91,53 @@ git push -u origin main`}
         </div>
       )}
 
-      <form className="card" onSubmit={handleCreate}>
-        <h3 style={{ marginTop: 0 }}>Create a repo</h3>
-        <div style={{ marginBottom: 10 }}>
-          <label>Name</label>
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. nda-with-acme" />
-        </div>
-        <div style={{ marginBottom: 10 }}>
-          <label>Participants (comma-separated, "Name &lt;email&gt;")</label>
-          <input
-            value={participantsText}
-            onChange={(e) => setParticipantsText(e.target.value)}
-            placeholder="Alice <alice@example.com>, Bob <bob@example.com>"
-          />
-        </div>
-        <button className="primary" disabled={creating || !name.trim()}>
-          {creating ? "Creating..." : "Create repo"}
-        </button>
-      </form>
-
       {error && <p style={{ color: "var(--danger)" }}>{error}</p>}
-      {loading && <p>Loading...</p>}
 
-      <div className="card">
-        {repos.length === 0 && !loading && <p>No repos yet.</p>}
-        {repos.map((r) => (
-          <div className="repo-row" key={r.id}>
-            <div>
-              <Link to={`/repos/${r.id}`}>
-                <strong>{r.name}</strong>
-              </Link>
-              <div className="mono">{r.cloneUrl ?? r.bare_path}</div>
-            </div>
-            <span className="badge open">{r.openPrCount ?? 0} open PR{r.openPrCount === 1 ? "" : "s"}</span>
+      {user && (
+        <>
+          <div className="section-heading">
+            <h2>My repositories</h2>
+            <button className="primary" onClick={() => setShowCreate((v) => !v)}>
+              New repo
+            </button>
           </div>
+
+          {showCreate && (
+            <form className="card" onSubmit={handleCreate}>
+              <h3 style={{ marginTop: 0 }}>Create a repo</h3>
+              <div style={{ marginBottom: 10 }}>
+                <label>Name</label>
+                <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. nda-with-acme" autoFocus />
+              </div>
+              <button className="primary" disabled={creating || !name.trim()}>
+                {creating ? "Creating..." : "Create repo"}
+              </button>
+            </form>
+          )}
+
+          <div className="card">
+            {loading && <p>Loading...</p>}
+            {!loading && myRepos.length === 0 && <p>You don't own any repos yet.</p>}
+            {myRepos.map((r) => (
+              <RepoRow key={r.id} repo={r} />
+            ))}
+          </div>
+        </>
+      )}
+
+      <div className="section-heading">
+        <h2>All repositories</h2>
+        {user === null && (
+          <span style={{ color: "var(--muted)", fontSize: 13 }}>
+            <Link to="/login">Sign in</Link> to create your own repos.
+          </span>
+        )}
+      </div>
+      <div className="card">
+        {loading && <p>Loading...</p>}
+        {!loading && repos.length === 0 && <p>No repos yet.</p>}
+        {repos.map((r) => (
+          <RepoRow key={r.id} repo={r} />
         ))}
       </div>
     </div>

@@ -55,6 +55,49 @@ a { color: var(--accent); }
 header.topbar {
   border-bottom: 1px solid var(--border);
   padding: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+header.topbar .account {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+}
+
+.auth-page {
+  max-width: 360px;
+  margin: 40px auto;
+}
+
+.auth-page .field {
+  margin-bottom: 12px;
+}
+
+.auth-page .hint {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 4px;
+}
+
+.auth-switch {
+  text-align: center;
+  font-size: 14px;
+}
+
+.section-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.owner-name {
+  color: var(--muted);
+  font-weight: normal;
 }
 
 header.topbar h1 {

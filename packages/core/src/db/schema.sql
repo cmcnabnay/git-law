@@ -3,18 +3,31 @@ CREATE TABLE IF NOT EXISTS repos (
   name           TEXT NOT NULL,
   bare_path      TEXT NOT NULL UNIQUE,
   default_branch TEXT NOT NULL DEFAULT 'main',
+  -- NULL for repos created before accounts existed, until assigned with
+  -- `gitlaw repo set-owner`. Nobody can change settings on an unowned repo.
+  owner_id       TEXT REFERENCES users(id) ON DELETE SET NULL,
   created_at     TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
-CREATE TABLE IF NOT EXISTS participants (
+-- Accounts. Anyone can browse and clone any repo without one; signing in is
+-- needed to create repos and comment, and a repo's settings, approvals and
+-- deletes are limited to its owner.
+CREATE TABLE IF NOT EXISTS users (
   id            TEXT PRIMARY KEY,
-  repo_id       TEXT NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+  username      TEXT NOT NULL UNIQUE COLLATE NOCASE,
   display_name  TEXT NOT NULL,
-  email         TEXT NOT NULL,
-  role          TEXT NOT NULL DEFAULT 'party',
-  password_hash TEXT,
-  created_at    TEXT NOT NULL DEFAULT (datetime('now')),
-  UNIQUE(repo_id, email)
+  email         TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  password_hash TEXT NOT NULL,
+  created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Browser sign-in sessions. Only a SHA-256 hash of the cookie token is
+-- stored, so a leaked database can't be replayed as live sessions.
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE IF NOT EXISTS pull_requests (

@@ -2,7 +2,6 @@ import { reposRepo, prRepo, eventsRepo, branchOriginsRepo, type PullRequest } fr
 import { commitAuthorEmail } from "../git/bareRepo.js";
 import { detectParentBranch, createBranchAt } from "../git/branches.js";
 import { mergeBranchIntoMain } from "../git/merge.js";
-import { nextTurnAfterPush } from "./turnLogic.js";
 import { ensureDefaultBranch } from "../repoService.js";
 
 // Git signals "this ref was deleted" in a push update by sending the
@@ -52,7 +51,6 @@ export function createOrUpdatePr(repoId: string, branch: string, newSha: string)
     if (existing.status === "rejected") {
       prRepo.setStatus(existing.id, "open");
     }
-    prRepo.setTurn(existing.id, nextTurnAfterPush(repoId, authorEmail));
     eventsRepo.insert({ prId: existing.id, type: "pushed", actorEmail: authorEmail, sha: newSha });
     return prRepo.get(existing.id)!;
   }
@@ -66,7 +64,7 @@ export function createOrUpdatePr(repoId: string, branch: string, newSha: string)
     baseSha: parent.sha,
     baseBranch: parent.branch,
     authorEmail,
-    turnEmail: nextTurnAfterPush(repoId, authorEmail),
+    turnEmail: null,
   });
   eventsRepo.insert({ prId: pr.id, type: "created", actorEmail: authorEmail, sha: newSha });
   return pr;

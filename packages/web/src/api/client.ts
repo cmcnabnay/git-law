@@ -1,22 +1,21 @@
 export interface Repo {
   id: string;
   name: string;
-  bare_path: string;
   default_branch: string;
   created_at: string;
+  owner: { username: string; display_name: string } | null;
+  /** True when the signed-in account owns this repo. */
+  isOwner: boolean;
   openPrCount?: number;
-  participants?: Participant[];
   branches?: BranchInfo[];
-  clonePath?: string;
-  cloneUrl?: string;
+  cloneUrl: string;
 }
 
-export interface Participant {
+export interface User {
   id: string;
-  repo_id: string;
+  username: string;
   display_name: string;
   email: string;
-  role: string;
 }
 
 export interface BranchInfo {
@@ -96,11 +95,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  me: () => request<{ user: User | null }>("/auth/me"),
+  login: (login: string, password: string) =>
+    request<{ user: User }>("/auth/login", { method: "POST", body: JSON.stringify({ login, password }) }),
+  signup: (input: { username: string; displayName: string; email: string; password: string }) =>
+    request<{ user: User }>("/auth/signup", { method: "POST", body: JSON.stringify(input) }),
+  logout: () => request<{ ok: true }>("/auth/logout", { method: "POST" }),
   listRepos: () => request<Repo[]>("/repos"),
-  createRepo: (name: string, participants: { displayName: string; email: string }[]) =>
-    request<Repo>("/repos", { method: "POST", body: JSON.stringify({ name, participants }) }),
+  createRepo: (name: string) => request<Repo>("/repos", { method: "POST", body: JSON.stringify({ name }) }),
   getRepo: (repoId: string) => request<Repo>(`/repos/${repoId}`),
-  deleteRepo: (repoId: string) => request<{ ok: true; deleted: Repo }>(`/repos/${repoId}`, { method: "DELETE" }),
+  deleteRepo: (repoId: string) => request<{ ok: true; deleted: { id: string; name: string } }>(`/repos/${repoId}`, { method: "DELETE" }),
   getTree: (repoId: string, ref: string) =>
     request<TreeEntry[]>(`/repos/${repoId}/tree?ref=${encodeURIComponent(ref)}`),
   getPreview: (repoId: string, rev: string, path: string) =>
@@ -112,15 +116,12 @@ export const api = {
     request<PrDetail>(`/repos/${repoId}/prs/${prId}${compareTo ? `?compareTo=${encodeURIComponent(compareTo)}` : ""}`),
   deletePr: (repoId: string, prId: string) =>
     request<{ ok: true; deleted: PullRequest }>(`/repos/${repoId}/prs/${prId}`, { method: "DELETE" }),
-  approvePr: (repoId: string, prId: string, actorEmail: string) =>
-    request<PullRequest>(`/repos/${repoId}/prs/${prId}/approve`, {
-      method: "POST",
-      body: JSON.stringify({ actorEmail }),
-    }),
-  rejectPr: (repoId: string, prId: string, actorEmail: string, comment: string) =>
+  approvePr: (repoId: string, prId: string) =>
+    request<PullRequest>(`/repos/${repoId}/prs/${prId}/approve`, { method: "POST" }),
+  rejectPr: (repoId: string, prId: string, comment: string) =>
     request<PullRequest>(`/repos/${repoId}/prs/${prId}/reject`, {
       method: "POST",
-      body: JSON.stringify({ actorEmail, comment }),
+      body: JSON.stringify({ comment }),
     }),
   createRevisionBranch: (repoId: string, prId: string, branch: string) =>
     request<{ branch: string; sourcePr: PullRequest }>(`/repos/${repoId}/prs/${prId}/revision-branch`, {
@@ -129,10 +130,10 @@ export const api = {
     }),
   getBranchOrigin: (repoId: string, branch: string) =>
     request<{ pr: PullRequest | null }>(`/repos/${repoId}/branch-origin?branch=${encodeURIComponent(branch)}`),
-  addComment: (repoId: string, prId: string, actorEmail: string, comment: string) =>
+  addComment: (repoId: string, prId: string, comment: string) =>
     request<{ pr: PullRequest; events: PrEvent[] }>(`/repos/${repoId}/prs/${prId}/comments`, {
       method: "POST",
-      body: JSON.stringify({ actorEmail, comment }),
+      body: JSON.stringify({ comment }),
     }),
   blobUrl: (repoId: string, rev: string, path: string) =>
     `/api/repos/${repoId}/blob?rev=${encodeURIComponent(rev)}&path=${encodeURIComponent(path)}`,

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, type Repo, type PullRequest, type TreeEntry } from "../api/client.js";
 import { useSetRepoHeaderName } from "../context/repoHeader.js";
+import { useAuth } from "../context/auth.js";
 import { formatBytes, timeAgo } from "../format.js";
 import { LocalPanel } from "../components/LocalPanel.js";
 import { FsaFs } from "../local/fsaFs.js";
@@ -46,7 +47,7 @@ function ClonePopover({ repo, onClose, onCloned }: { repo: Repo; onClose: () => 
   const [copied, setCopied] = useState(false);
   const [cloning, setCloning] = useState(false);
   const [cloneError, setCloneError] = useState<string | null>(null);
-  const cloneUrl = repo.cloneUrl ?? repo.clonePath ?? repo.bare_path;
+  const cloneUrl = repo.cloneUrl;
 
   const otherBranches = (repo.branches ?? [])
     .map((b) => b.name)
@@ -128,6 +129,7 @@ function ClonePopover({ repo, onClose, onCloned }: { repo: Repo; onClose: () => 
 
 export function RepoDetailPage() {
   const { repoId } = useParams<{ repoId: string }>();
+  const { user } = useAuth();
   const navigate = useNavigate();
   const [repo, setRepo] = useState<Repo | null>(null);
   const [prs, setPrs] = useState<PullRequest[]>([]);
@@ -150,7 +152,13 @@ export function RepoDetailPage() {
       .catch((e) => setError(e.message));
   }
 
-  useEffect(load, [repoId]);
+  useEffect(load, [repoId, user?.id]);
+
+  // Settings belongs to the owner; anyone else who lands on it (e.g. after
+  // signing out) goes back to the files.
+  useEffect(() => {
+    if (repo && !repo.isOwner && tab === "settings") setTab("remote");
+  }, [repo, tab]);
 
   useEffect(() => {
     // No branches yet means nothing has ever been pushed — the ref this
@@ -197,9 +205,11 @@ export function RepoDetailPage() {
         <button className={tab === "prs" ? "active" : ""} onClick={() => setTab("prs")}>
           Pull requests{prs.length > 0 ? ` (${prs.length})` : ""}
         </button>
-        <button className={tab === "settings" ? "active" : ""} onClick={() => setTab("settings")}>
-          Settings
-        </button>
+        {repo.isOwner && (
+          <button className={tab === "settings" ? "active" : ""} onClick={() => setTab("settings")}>
+            Settings
+          </button>
+        )}
       </div>
 
       {tab === "local" && <LocalPanel repo={repo} onPushed={load} />}
@@ -276,7 +286,6 @@ export function RepoDetailPage() {
                 </Link>
                 <div style={{ color: "var(--muted)", fontSize: 13 }}>
                   by {pr.author_email ?? "unknown"}
-                  {pr.turn_email && pr.status === "open" ? ` · waiting on ${pr.turn_email}` : ""}
                   {pr.base_branch && pr.base_branch !== pr.target_branch ? ` · vs ${pr.base_branch}` : ""}
                 </div>
               </div>
@@ -286,7 +295,7 @@ export function RepoDetailPage() {
         </div>
       )}
 
-      {tab === "settings" && (
+      {tab === "settings" && repo.isOwner && (
         <div>
           <div className="card">
             <h3 style={{ marginTop: 0 }}>Repo name</h3>
@@ -299,13 +308,8 @@ export function RepoDetailPage() {
           </div>
 
           <div className="card">
-            <h3 style={{ marginTop: 0 }}>Participants</h3>
-            {(repo.participants ?? []).length === 0 && <p>None registered.</p>}
-            {(repo.participants ?? []).map((p) => (
-              <div key={p.id}>
-                {p.display_name} &lt;{p.email}&gt;
-              </div>
-            ))}
+            <h3 style={{ marginTop: 0 }}>Owner</h3>
+            <input readOnly value={repo.owner ? `${repo.owner.display_name} (${repo.owner.username})` : ""} />
           </div>
 
           <div className="card danger-zone">

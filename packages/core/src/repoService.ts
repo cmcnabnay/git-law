@@ -5,7 +5,7 @@ import fs from "node:fs";
 // bareRepoPath) directory names, so avoid characters that are awkward in
 // any of those contexts (e.g. a leading '-' from the default nanoid alphabet).
 const nanoid = customAlphabet("0123456789abcdefghijklmnopqrstuvwxyz", 10);
-import { reposRepo, participantsRepo, type Repo } from "./db/repositories.js";
+import { reposRepo, type Repo } from "./db/repositories.js";
 import { createBareRepo, installPostReceiveHook, setBareHead } from "./git/bareRepo.js";
 import { branchExists, listBranches } from "./git/branches.js";
 import { bareRepoPath } from "./git/paths.js";
@@ -13,7 +13,9 @@ import { apiBaseUrl, loadConfig } from "./config.js";
 
 export interface CreateRepoInput {
   name: string;
-  participants?: { displayName: string; email: string }[];
+  /** The account that owns the repo (only it can change settings, approve
+   * PRs or delete). Omitted only by CLI/test callers, leaving it unowned. */
+  ownerId?: string | null;
 }
 
 /** Shared by the CLI (in-process) and the server (behind REST) so repo
@@ -23,19 +25,15 @@ export function createRepo(input: CreateRepoInput): Repo {
   const barePath = bareRepoPath(id);
 
   createBareRepo(barePath);
-  const repo = reposRepo.create({ id, name: input.name, barePath });
+  const repo = reposRepo.create({ id, name: input.name, barePath, ownerId: input.ownerId ?? null });
 
   const config = loadConfig();
   installPostReceiveHook(barePath, repo.id, apiBaseUrl(config));
 
-  for (const p of input.participants ?? []) {
-    participantsRepo.add({ repoId: repo.id, displayName: p.displayName, email: p.email });
-  }
-
   return repo;
 }
 
-/** Permanently deletes a repo: its DB row (participants, pull requests, and
+/** Permanently deletes a repo: its DB row (pull requests and
  * pr_events cascade via ON DELETE CASCADE) and its bare git repo on disk —
  * unrecoverable, there is no soft-delete/undo. */
 export function deleteRepo(repoIdOrName: string): Repo {

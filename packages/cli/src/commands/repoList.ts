@@ -1,5 +1,5 @@
 import { Command } from "commander";
-import { reposRepo, prRepo } from "@gitlaw/core";
+import { reposRepo, prRepo, usersRepo } from "@gitlaw/core";
 
 export function registerRepoList(repoCmd: Command) {
   repoCmd
@@ -13,7 +13,10 @@ export function registerRepoList(repoCmd: Command) {
       }
       for (const repo of repos) {
         const openPrs = prRepo.listForRepo(repo.id, "open").length;
-        console.log(`${repo.name}  (id: ${repo.id}, ${openPrs} open PR${openPrs === 1 ? "" : "s"})`);
+        const owner = repo.owner_id ? usersRepo.get(repo.owner_id)?.username : undefined;
+        console.log(
+          `${repo.name}  (id: ${repo.id}, owner: ${owner ?? "none"}, ${openPrs} open PR${openPrs === 1 ? "" : "s"})`
+        );
         console.log(`  ${repo.bare_path}`);
       }
     });

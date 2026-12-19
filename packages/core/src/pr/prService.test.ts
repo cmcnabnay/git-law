@@ -10,7 +10,7 @@ process.env.GITLAW_HOME = tmp;
 
 const { initDataDir } = await import("../config.js");
 const { createRepo } = await import("../repoService.js");
-const { participantsRepo, prRepo, reposRepo, branchOriginsRepo } = await import("../db/repositories.js");
+const { prRepo, reposRepo, branchOriginsRepo } = await import("../db/repositories.js");
 const { createOrUpdatePr, rejectPr, createRevisionBranch } = await import("./prService.js");
 
 initDataDir(4600);
@@ -31,8 +31,6 @@ function seedMain(barePath: string): void {
 test("push to a branch with no PR creates one; a second push to the same branch updates it", () => {
   const repo = createRepo({ name: "test-repo" });
   seedMain(repo.bare_path);
-  participantsRepo.add({ repoId: repo.id, displayName: "Alice", email: "alice@example.com" });
-  participantsRepo.add({ repoId: repo.id, displayName: "Bob", email: "bob@example.com" });
 
   const created = createOrUpdatePr(repo.id, "feature", "a".repeat(40));
   assert.ok(created);

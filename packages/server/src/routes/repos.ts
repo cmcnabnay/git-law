@@ -3,7 +3,7 @@ import {
   createRepo,
   deleteRepo,
   reposRepo,
-  participantsRepo,
+  usersRepo,
   prRepo,
   branchOriginsRepo,
   listBranches,
@@ -13,8 +13,11 @@ import {
   loadConfig,
   repoCloneUrl,
   ensureDefaultBranch,
+  type Repo,
 } from "@gitlaw/core";
 import path from "node:path";
+import type { Request } from "express";
+import { isOwner, requireOwner, requireUser } from "../auth.js";
 
 const CONTENT_TYPES: Record<string, string> = {
   ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -28,21 +31,35 @@ function contentTypeFor(filePath: string): string {
 
 export const reposRouter = Router();
 
+/** Who owns the repo, and whether the requester is that owner (the web UI
+ * shows Settings and the approve/delete controls only when it is). The
+ * server path of the bare repo is left out: visitors don't need it. */
+function publicRepo(req: Request, repo: Repo) {
+  const { bare_path: _barePath, ...rest } = repo;
+  const owner = repo.owner_id ? usersRepo.get(repo.owner_id) : undefined;
+  return {
+    ...rest,
+    owner: owner ? { username: owner.username, display_name: owner.display_name } : null,
+    isOwner: isOwner(req.user, repo),
+    cloneUrl: repoCloneUrl(loadConfig(), repo.id),
+  };
+}
+
 reposRouter.post("/", (req, res) => {
-  const { name, participants } = req.body ?? {};
-  if (!name || typeof name !== "string") {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const { name } = req.body ?? {};
+  if (!name || typeof name !== "string" || !name.trim()) {
     return res.status(400).json({ error: "name is required" });
   }
-  const repo = createRepo({ name, participants });
-  res.status(201).json({ ...repo, clonePath: repo.bare_path, cloneUrl: repoCloneUrl(loadConfig(), repo.id) });
+  const repo = createRepo({ name: name.trim(), ownerId: user.id });
+  res.status(201).json(publicRepo(req, repo));
 });
 
-reposRouter.get("/", (_req, res) => {
-  const config = loadConfig();
+reposRouter.get("/", (req, res) => {
   const repos = reposRepo.list().map((r) => ({
-    ...r,
+    ...publicRepo(req, r),
     openPrCount: prRepo.listForRepo(r.id, "open").length,
-    cloneUrl: repoCloneUrl(config, r.id),
   }));
   res.json(repos);
 });
@@ -52,21 +69,17 @@ reposRouter.get("/:repoId", (req, res) => {
   if (!found) return res.status(404).json({ error: "repo not found" });
   const repo = ensureDefaultBranch(found);
   res.json({
-    ...repo,
-    participants: participantsRepo.listForRepo(repo.id),
+    ...publicRepo(req, repo),
     branches: listBranches(repo.bare_path),
-    clonePath: repo.bare_path,
-    cloneUrl: repoCloneUrl(loadConfig(), repo.id),
   });
 });
 
 reposRouter.delete("/:repoId", (req, res) => {
-  try {
-    const repo = deleteRepo(req.params.repoId);
-    res.json({ ok: true, deleted: repo });
-  } catch (err) {
-    res.status(404).json({ error: (err as Error).message });
-  }
+  const repo = reposRepo.get(req.params.repoId);
+  if (!repo) return res.status(404).json({ error: "repo not found" });
+  if (!requireOwner(req, res, repo)) return;
+  deleteRepo(repo.id);
+  res.json({ ok: true, deleted: { id: repo.id, name: repo.name } });
 });
 
 reposRouter.get("/:repoId/branches", (req, res) => {

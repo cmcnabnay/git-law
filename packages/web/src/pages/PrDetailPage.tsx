@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api, type BranchInfo, type PrDetail, type Repo } from "../api/client.js";
 import { RedlineDiffView } from "../components/RedlineDiffView.js";
 import { useSetRepoHeaderName } from "../context/repoHeader.js";
+import { useAuth } from "../context/auth.js";
 
 const EVENT_LABEL: Record<string, string> = {
   created: "opened this pull request",
@@ -25,13 +26,14 @@ function nextRevisionName(branch: string, existing: BranchInfo[]): string {
 export function PrDetailPage() {
   const { repoId, prId } = useParams<{ repoId: string; prId: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
+  const { user } = useAuth();
   const [repo, setRepo] = useState<Repo | null>(null);
   const [detail, setDetail] = useState<PrDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [view, setView] = useState<"redline" | "formatted">("redline");
-  const [actorEmail, setActorEmail] = useState("");
   const [rejectComment, setRejectComment] = useState("");
   const [showRejectBox, setShowRejectBox] = useState(false);
   const [comment, setComment] = useState("");
@@ -47,12 +49,11 @@ export function PrDetailPage() {
         setDetail(d);
         setCompareTo(d.compareBranch);
         setRevisionBranch((current) => current || nextRevisionName(d.pr.branch, r.branches ?? []));
-        if (!actorEmail && r.participants?.length) setActorEmail(r.participants[0].email);
       })
       .catch((e) => setError(e.message));
   }
 
-  useEffect(load, [repoId, prId]);
+  useEffect(load, [repoId, prId, user?.id]);
 
   function handleCompareChange(branch: string) {
     setCompareTo(branch);
@@ -64,7 +65,7 @@ export function PrDetailPage() {
     setBusy(true);
     setError(null);
     try {
-      await api.approvePr(repoId, prId, actorEmail);
+      await api.approvePr(repoId, prId);
       load();
     } catch (e: any) {
       setError(e.message);
@@ -78,7 +79,7 @@ export function PrDetailPage() {
     setBusy(true);
     setError(null);
     try {
-      await api.rejectPr(repoId, prId, actorEmail, rejectComment.trim());
+      await api.rejectPr(repoId, prId, rejectComment.trim());
       setRejectComment("");
       setShowRejectBox(false);
       load();
@@ -112,7 +113,7 @@ export function PrDetailPage() {
     setBusy(true);
     setError(null);
     try {
-      await api.addComment(repoId, prId, actorEmail, comment.trim());
+      await api.addComment(repoId, prId, comment.trim());
       setComment("");
       load();
     } catch (e: any) {
@@ -142,6 +143,7 @@ export function PrDetailPage() {
   if (!detail || !repo) return <p>Loading...</p>;
 
   const { pr, events, diffs } = detail;
+  const signInHref = `/login?next=${encodeURIComponent(location.pathname)}`;
 
   return (
     <div>
@@ -149,26 +151,16 @@ export function PrDetailPage() {
         <h2>
           {pr.branch} <span style={{ color: "var(--muted)" }}>→ {pr.target_branch}</span>
         </h2>
-        <button className="danger" onClick={handleDeletePr} disabled={deleting}>
-          {deleting ? "Deleting…" : "Delete PR"}
-        </button>
+        {repo.isOwner && (
+          <button className="danger" onClick={handleDeletePr} disabled={deleting}>
+            {deleting ? "Deleting…" : "Delete PR"}
+          </button>
+        )}
       </div>
       <span className={`badge ${pr.status}`}>{pr.status}</span>{" "}
       <span style={{ color: "var(--muted)", fontSize: 13 }}>
         opened by {pr.author_email ?? "unknown"}
-        {pr.turn_email && pr.status === "open" ? ` · waiting on ${pr.turn_email}` : ""}
       </span>
-
-      <div className="card">
-        <label style={{ fontSize: 13 }}>Acting as</label>
-        <select value={actorEmail} onChange={(e) => setActorEmail(e.target.value)}>
-          {(repo.participants ?? []).map((p) => (
-            <option key={p.email} value={p.email}>
-              {p.display_name} &lt;{p.email}&gt;
-            </option>
-          ))}
-        </select>
-      </div>
 
       <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 20, marginBottom: 16 }}>
         <span>comparing against</span>
@@ -223,7 +215,13 @@ export function PrDetailPage() {
 
       {error && <p style={{ color: "var(--danger)" }}>{error}</p>}
 
-      {pr.status === "open" && (
+      {pr.status === "open" && !repo.isOwner && (
+        <div className="card" style={{ color: "var(--muted)", fontSize: 14 }}>
+          Only the repo's owner{repo.owner ? ` (${repo.owner.username})` : ""} can approve or reject this pull request.
+        </div>
+      )}
+
+      {pr.status === "open" && repo.isOwner && (
         <div className="card">
           <h3 style={{ marginTop: 0 }}>Review</h3>
           <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
@@ -252,7 +250,7 @@ export function PrDetailPage() {
         </div>
       )}
 
-      {pr.status === "rejected" && (
+      {pr.status === "rejected" && user && (
         <form className="card" onSubmit={handleCreateRevisionBranch}>
           <h3 style={{ marginTop: 0 }}>Revise on a new branch</h3>
           <p style={{ color: "var(--muted)", fontSize: 13, marginTop: 0 }}>
@@ -289,12 +287,20 @@ export function PrDetailPage() {
             <div className="meta">{ev.created_at}</div>
           </div>
         ))}
-        <form onSubmit={handleComment} style={{ marginTop: 12 }}>
-          <textarea rows={2} placeholder="Add a comment..." value={comment} onChange={(e) => setComment(e.target.value)} />
-          <div style={{ marginTop: 8 }}>
-            <button disabled={busy || !comment.trim()}>Comment</button>
-          </div>
-        </form>
+        {user ? (
+          <form onSubmit={handleComment} style={{ marginTop: 12 }}>
+            <textarea rows={2} placeholder="Add a comment..." value={comment} onChange={(e) => setComment(e.target.value)} />
+            <div style={{ marginTop: 8 }}>
+              <button disabled={busy || !comment.trim()}>Comment</button>
+            </div>
+          </form>
+        ) : (
+          user === null && (
+            <p style={{ color: "var(--muted)", fontSize: 14, marginBottom: 0 }}>
+              <Link to={signInHref}>Sign in</Link> to comment.
+            </p>
+          )
+        )}
       </div>
 
       <p className="limitations">

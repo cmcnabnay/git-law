@@ -18,7 +18,7 @@ export function verifyPassword(password: string, stored: string): boolean {
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
-/** A random credential to hand a participant for git/API auth — shown once, never stored in plaintext. */
+/** A random password for a new account created from the CLI — shown once, never stored in plaintext. */
 export function generatePassword(): string {
   return randomBytes(18).toString("base64url");
 }

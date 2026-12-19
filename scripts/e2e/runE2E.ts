@@ -3,7 +3,8 @@
  * scratch GITLAW_HOME so it never touches a real ~/.git-law. Exercises the
  * full loop: initial push, branch+push -> auto-created PR, redline diff,
  * approve -> merge (-X theirs), and reject -> re-edit-same-branch -> same
- * PR re-opened.
+ * PR re-opened. Also checks ownership: browsing works signed out, and only
+ * the repo's owner can approve or reject.
  *
  * Run with: npm run e2e
  */
@@ -32,18 +33,30 @@ function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
 }
 
-async function apiGet(path: string): Promise<any> {
-  const res = await fetch(`http://127.0.0.1:${PORT}${path}`);
+async function apiGet(path: string, cookie?: string): Promise<any> {
+  const res = await fetch(`http://127.0.0.1:${PORT}${path}`, { headers: cookie ? { cookie } : {} });
   return res.json();
 }
 
-async function apiPost(path: string, body: unknown): Promise<any> {
-  const res = await fetch(`http://127.0.0.1:${PORT}${path}`, {
+async function apiPostRaw(path: string, body: unknown, cookie?: string): Promise<Response> {
+  return fetch(`http://127.0.0.1:${PORT}${path}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...(cookie ? { cookie } : {}) },
     body: JSON.stringify(body),
   });
-  return res.json();
+}
+
+async function apiPost(path: string, body: unknown, cookie?: string): Promise<any> {
+  return (await apiPostRaw(path, body, cookie)).json();
+}
+
+/** Signs in and returns the session cookie to send on later requests. */
+async function signIn(login: string, password: string): Promise<string> {
+  const res = await apiPostRaw("/api/auth/login", { login, password });
+  assert.equal(res.status, 200, `sign-in as ${login} failed`);
+  const setCookie = res.headers.get("set-cookie");
+  assert.ok(setCookie, "sign-in must set a session cookie");
+  return setCookie!.split(";")[0];
 }
 
 async function waitForHealth(): Promise<void> {
@@ -76,21 +89,17 @@ async function main() {
 
   gitlaw("init", "--port", String(PORT));
 
-  const createOut = gitlaw(
-    "repo",
-    "create",
-    "nda",
-    "--participant",
-    "Alice <alice@example.com>",
-    "--participant",
-    "Bob <bob@example.com>"
-  );
+  gitlaw("user", "create", "alice", "alice@example.com", "--password", "alice-password");
+  gitlaw("user", "create", "bob", "bob@example.com", "--password", "bob-password");
+  const createOut = gitlaw("repo", "create", "nda", "--owner", "alice");
   const repoIdMatch = createOut.match(/id: (\w+)/);
   assert.ok(repoIdMatch, "expected repo id in create output");
   const repoId = repoIdMatch![1];
-  const barePathMatch = createOut.match(/git clone (\S+) nda/);
-  const barePath = barePathMatch![1];
-  console.log(`[e2e] created repo ${repoId} at ${barePath}`);
+  const cloneUrlMatch = createOut.match(/git clone (\S+) nda/);
+  const cloneUrl = cloneUrlMatch![1];
+  // The repo's folder on the server, for inspecting it directly with git.
+  const barePath = path.join(HOME, "repos", `${repoId}.git`);
+  console.log(`[e2e] created repo ${repoId} at ${cloneUrl}`);
 
   server = spawn(tsx, [cliEntry, "serve"], { env, stdio: "inherit" });
   await waitForHealth();
@@ -100,7 +109,7 @@ async function main() {
   const bobDir = path.join(HOME, "workdir-bob");
 
   // --- Party 1 (Alice): initial push to main ---
-  git(HOME, "clone", barePath, aliceDir);
+  git(HOME, "clone", cloneUrl, aliceDir);
   git(aliceDir, "config", "user.email", "alice@example.com");
   git(aliceDir, "config", "user.name", "Alice");
   await genFixture(path.join(aliceDir, "contract.docx"), [
@@ -116,7 +125,7 @@ async function main() {
   console.log("[e2e] initial push to main created no PR (expected)");
 
   // --- Party 2 (Bob): branch, edit, push ---
-  git(HOME, "clone", barePath, bobDir);
+  git(HOME, "clone", cloneUrl, bobDir);
   git(bobDir, "config", "user.email", "bob@example.com");
   git(bobDir, "config", "user.name", "Bob");
   git(bobDir, "checkout", "-b", "party2-edits");
@@ -142,10 +151,21 @@ async function main() {
   assert.match(removedText, /one/);
   console.log("[e2e] redline diff contains expected additions/removals");
 
+  // --- Ownership: only Alice (the owner) may approve ---
+  const anonRepo = await apiGet(`/api/repos/${repoId}`);
+  assert.equal(anonRepo.isOwner, false, "a signed-out visitor can view the repo but does not own it");
+  assert.equal(anonRepo.owner.username, "alice");
+  const anonApprove = await apiPostRaw(`/api/repos/${repoId}/prs/${pr1.id}/approve`, {});
+  assert.equal(anonApprove.status, 401, "signed-out approve must be refused");
+  const bobCookie = await signIn("bob", "bob-password");
+  const bobApprove = await apiPostRaw(`/api/repos/${repoId}/prs/${pr1.id}/approve`, {}, bobCookie);
+  assert.equal(bobApprove.status, 403, "a non-owner's approve must be refused");
+  const aliceCookie = await signIn("alice@example.com", "alice-password");
+  assert.equal((await apiGet(`/api/repos/${repoId}`, aliceCookie)).isOwner, true);
+  console.log("[e2e] only the owner can approve; anyone can view");
+
   // --- Approve: merge should take Bob's content via -X theirs ---
-  const approved = await apiPost(`/api/repos/${repoId}/prs/${pr1.id}/approve`, {
-    actorEmail: "alice@example.com",
-  });
+  const approved = await apiPost(`/api/repos/${repoId}/prs/${pr1.id}/approve`, {}, aliceCookie);
   assert.equal(approved.status, "merged");
   // Compare raw bytes (not the text-decoding `git()` helper) since .docx is binary.
   const mainContent = execFileSync("git", ["-C", barePath, "show", "main:contract.docx"]);
@@ -166,10 +186,11 @@ async function main() {
   git(bobDir, "push", "origin", "party2-edits-2");
 
   const pr2 = await waitForOpenPr(repoId, "party2-edits-2");
-  const rejected = await apiPost(`/api/repos/${repoId}/prs/${pr2.id}/reject`, {
-    actorEmail: "alice@example.com",
-    comment: "30 days is too short, needs to be 60.",
-  });
+  const rejected = await apiPost(
+    `/api/repos/${repoId}/prs/${pr2.id}/reject`,
+    { comment: "30 days is too short, needs to be 60." },
+    aliceCookie
+  );
   assert.equal(rejected.status, "rejected");
   console.log("[e2e] PR rejected with comment");
 

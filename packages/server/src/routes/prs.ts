@@ -13,6 +13,7 @@ import {
   type FileDiff,
 } from "@gitlaw/core";
 import { asyncHandler } from "../asyncHandler.js";
+import { requireOwner, requireUser } from "../auth.js";
 
 export const prsRouter = Router({ mergeParams: true });
 
@@ -80,6 +81,7 @@ prsRouter.delete<PrParams>("/:prId", (req, res) => {
   if (!repo) return res.status(404).json({ error: "repo not found" });
   const pr = prRepo.get(req.params.prId);
   if (!pr || pr.repo_id !== repo.id) return res.status(404).json({ error: "pull request not found" });
+  if (!requireOwner(req, res, repo)) return;
 
   prRepo.delete(pr.id);
   res.json({ ok: true, deleted: pr });
@@ -92,10 +94,12 @@ prsRouter.post<PrParams>(
     if (!repo) return res.status(404).json({ error: "repo not found" });
     const pr = prRepo.get(req.params.prId);
     if (!pr || pr.repo_id !== repo.id) return res.status(404).json({ error: "pull request not found" });
+    const owner = requireOwner(req, res, repo);
+    if (!owner) return;
     if (pr.status !== "open") return res.status(409).json({ error: `PR is already ${pr.status}` });
 
     try {
-      const updated = await approvePr(pr.id, req.body?.actorEmail ?? null);
+      const updated = await approvePr(pr.id, owner.email);
       res.json(updated);
     } catch (err) {
       res.status(422).json({ error: (err as Error).message });
@@ -108,9 +112,11 @@ prsRouter.post<PrParams>("/:prId/reject", (req, res) => {
   if (!repo) return res.status(404).json({ error: "repo not found" });
   const pr = prRepo.get(req.params.prId);
   if (!pr || pr.repo_id !== repo.id) return res.status(404).json({ error: "pull request not found" });
+  const owner = requireOwner(req, res, repo);
+  if (!owner) return;
   if (pr.status !== "open") return res.status(409).json({ error: `PR is already ${pr.status}` });
 
-  const updated = rejectPr(pr.id, req.body?.actorEmail ?? null, req.body?.comment ?? null);
+  const updated = rejectPr(pr.id, owner.email, req.body?.comment ?? null);
   res.json(updated);
 });
 
@@ -121,6 +127,7 @@ prsRouter.post<PrParams>("/:prId/revision-branch", (req, res) => {
   if (!repo) return res.status(404).json({ error: "repo not found" });
   const pr = prRepo.get(req.params.prId);
   if (!pr || pr.repo_id !== repo.id) return res.status(404).json({ error: "pull request not found" });
+  if (!requireUser(req, res)) return;
   const name = typeof req.body?.branch === "string" ? req.body.branch.trim() : "";
   if (!name) return res.status(400).json({ error: "branch is required" });
 
@@ -136,8 +143,10 @@ prsRouter.post<PrParams>("/:prId/comments", (req, res) => {
   if (!repo) return res.status(404).json({ error: "repo not found" });
   const pr = prRepo.get(req.params.prId);
   if (!pr || pr.repo_id !== repo.id) return res.status(404).json({ error: "pull request not found" });
+  const user = requireUser(req, res);
+  if (!user) return;
   if (!req.body?.comment) return res.status(400).json({ error: "comment is required" });
 
-  const updated = addComment(pr.id, req.body?.actorEmail ?? null, req.body.comment);
+  const updated = addComment(pr.id, user.email, req.body.comment);
   res.json({ pr: updated, events: eventsRepo.listForPr(pr.id) });
 });
