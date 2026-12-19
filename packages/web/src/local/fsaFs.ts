@@ -34,6 +34,17 @@ function segments(filepath: string): string[] {
   return out;
 }
 
+/** Chrome refuses some entries outright (a SecurityError) without saying
+ * which one; name the path so the message points at the actual file. */
+function withPath(err: unknown, filepath: string): unknown {
+  if (err instanceof DOMException && !isNotFoundError(err)) {
+    const wrapped = new Error(`${err.message} (Chrome refused access to "${filepath}")`);
+    wrapped.name = err.name;
+    return wrapped;
+  }
+  return err;
+}
+
 function isNotFoundError(err: unknown): boolean {
   return err instanceof DOMException && (err.name === "NotFoundError" || err.name === "TypeMismatchError");
 }
@@ -97,7 +108,7 @@ export class FsaFs {
         dir = await dir.getDirectoryHandle(seg, { create });
       } catch (err) {
         if (isNotFoundError(err)) throw notFound(segs.join("/"));
-        throw err;
+        throw withPath(err, path);
       }
       this.dirCache.set(path, dir);
     }
@@ -113,7 +124,7 @@ export class FsaFs {
       return await dir.getFileHandle(name, { create });
     } catch (err) {
       if (isNotFoundError(err)) throw notFound(filepath);
-      throw err;
+      throw withPath(err, filepath);
     }
   }
 
@@ -202,14 +213,14 @@ export class FsaFs {
       const file = await fileHandle.getFile();
       return makeStat(false, file.size, file.lastModified);
     } catch (err) {
-      if (!isNotFoundError(err)) throw err;
+      if (!isNotFoundError(err)) throw withPath(err, filepath);
     }
     try {
       await dir.getDirectoryHandle(name);
       return makeStat(true, 0, Date.now());
     } catch (err) {
       if (isNotFoundError(err)) throw notFound(filepath);
-      throw err;
+      throw withPath(err, filepath);
     }
   }
 }

@@ -27,6 +27,38 @@ function migrate(database: Database.Database): void {
   }
 }
 
+/** Accounts used to have a required, unique email. Accounts are now
+ * username-only, and SQLite can't drop a UNIQUE column in place, so the
+ * table is rebuilt without it. Foreign keys are switched off while the old
+ * table is dropped: otherwise dropping it would delete everyone's sessions
+ * and un-own every repo. */
+function dropUserEmail(database: Database.Database): void {
+  const userColumns = database.prepare(`PRAGMA table_info(users)`).all() as { name: string }[];
+  if (!userColumns.some((c) => c.name === "email")) return;
+  database.pragma("foreign_keys = OFF");
+  try {
+    database.transaction(() => {
+      database.exec(`
+        CREATE TABLE users_new (
+          id            TEXT PRIMARY KEY,
+          username      TEXT NOT NULL UNIQUE COLLATE NOCASE,
+          display_name  TEXT NOT NULL,
+          password_hash TEXT NOT NULL,
+          created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        INSERT INTO users_new (id, username, display_name, password_hash, created_at)
+          SELECT id, username, display_name, password_hash, created_at FROM users;
+        DROP TABLE users;
+        ALTER TABLE users_new RENAME TO users;
+      `);
+      const problems = database.pragma("foreign_key_check") as unknown[];
+      if (problems.length > 0) throw new Error("account migration left broken references; rolled back");
+    })();
+  } finally {
+    database.pragma("foreign_keys = ON");
+  }
+}
+
 export function getDb(): Database.Database {
   if (db) return db;
   initDataDir();
@@ -37,6 +69,7 @@ export function getDb(): Database.Database {
   const schema = fs.readFileSync(path.join(__dirname, "schema.sql"), "utf8");
   db.exec(schema);
   migrate(db);
+  dropUserEmail(db);
   return db;
 }
 

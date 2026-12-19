@@ -99,7 +99,7 @@ prsRouter.post<PrParams>(
     if (pr.status !== "open") return res.status(409).json({ error: `PR is already ${pr.status}` });
 
     try {
-      const updated = await approvePr(pr.id, owner.email);
+      const updated = await approvePr(pr.id, owner.username);
       res.json(updated);
     } catch (err) {
       res.status(422).json({ error: (err as Error).message });
@@ -116,7 +116,7 @@ prsRouter.post<PrParams>("/:prId/reject", (req, res) => {
   if (!owner) return;
   if (pr.status !== "open") return res.status(409).json({ error: `PR is already ${pr.status}` });
 
-  const updated = rejectPr(pr.id, owner.email, req.body?.comment ?? null);
+  const updated = rejectPr(pr.id, owner.username, req.body?.comment ?? null);
   res.json(updated);
 });
 
@@ -147,6 +147,6 @@ prsRouter.post<PrParams>("/:prId/comments", (req, res) => {
   if (!user) return;
   if (!req.body?.comment) return res.status(400).json({ error: "comment is required" });
 
-  const updated = addComment(pr.id, user.email, req.body.comment);
+  const updated = addComment(pr.id, user.username, req.body.comment);
   res.json({ pr: updated, events: eventsRepo.listForPr(pr.id) });
 });

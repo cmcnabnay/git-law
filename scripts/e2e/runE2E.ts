@@ -51,9 +51,9 @@ async function apiPost(path: string, body: unknown, cookie?: string): Promise<an
 }
 
 /** Signs in and returns the session cookie to send on later requests. */
-async function signIn(login: string, password: string): Promise<string> {
-  const res = await apiPostRaw("/api/auth/login", { login, password });
-  assert.equal(res.status, 200, `sign-in as ${login} failed`);
+async function signIn(username: string, password: string): Promise<string> {
+  const res = await apiPostRaw("/api/auth/login", { username, password });
+  assert.equal(res.status, 200, `sign-in as ${username} failed`);
   const setCookie = res.headers.get("set-cookie");
   assert.ok(setCookie, "sign-in must set a session cookie");
   return setCookie!.split(";")[0];
@@ -89,8 +89,8 @@ async function main() {
 
   gitlaw("init", "--port", String(PORT));
 
-  gitlaw("user", "create", "alice", "alice@example.com", "--password", "alice-password");
-  gitlaw("user", "create", "bob", "bob@example.com", "--password", "bob-password");
+  gitlaw("user", "create", "alice", "--password", "alice-password");
+  gitlaw("user", "create", "bob", "--password", "bob-password");
   const createOut = gitlaw("repo", "create", "nda", "--owner", "alice");
   const repoIdMatch = createOut.match(/id: (\w+)/);
   assert.ok(repoIdMatch, "expected repo id in create output");
@@ -160,7 +160,7 @@ async function main() {
   const bobCookie = await signIn("bob", "bob-password");
   const bobApprove = await apiPostRaw(`/api/repos/${repoId}/prs/${pr1.id}/approve`, {}, bobCookie);
   assert.equal(bobApprove.status, 403, "a non-owner's approve must be refused");
-  const aliceCookie = await signIn("alice@example.com", "alice-password");
+  const aliceCookie = await signIn("alice", "alice-password");
   assert.equal((await apiGet(`/api/repos/${repoId}`, aliceCookie)).isOwner, true);
   console.log("[e2e] only the owner can approve; anyone can view");
 

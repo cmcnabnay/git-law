@@ -29,7 +29,7 @@ function AccountMenu() {
   }
   return (
     <nav className="account">
-      <span title={user.email}>
+      <span title={user.display_name}>
         Signed in as <strong>{user.username}</strong>
       </span>
       <button onClick={logout}>Sign out</button>

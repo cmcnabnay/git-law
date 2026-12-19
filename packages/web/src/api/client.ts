@@ -15,7 +15,6 @@ export interface User {
   id: string;
   username: string;
   display_name: string;
-  email: string;
 }
 
 export interface BranchInfo {
@@ -96,9 +95,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   me: () => request<{ user: User | null }>("/auth/me"),
-  login: (login: string, password: string) =>
-    request<{ user: User }>("/auth/login", { method: "POST", body: JSON.stringify({ login, password }) }),
-  signup: (input: { username: string; displayName: string; email: string; password: string }) =>
+  login: (username: string, password: string) =>
+    request<{ user: User }>("/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }),
+  signup: (input: { username: string; displayName: string; password: string }) =>
     request<{ user: User }>("/auth/signup", { method: "POST", body: JSON.stringify(input) }),
   logout: () => request<{ ok: true }>("/auth/logout", { method: "POST" }),
   listRepos: () => request<Repo[]>("/repos"),

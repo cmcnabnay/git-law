@@ -20,16 +20,15 @@ export interface User {
   id: string;
   username: string;
   display_name: string;
-  email: string;
   password_hash: string;
   created_at: string;
 }
 
 /** What may leave the server about an account: never the password hash. */
-export type PublicUser = Pick<User, "id" | "username" | "display_name" | "email">;
+export type PublicUser = Pick<User, "id" | "username" | "display_name">;
 
 export function toPublicUser(user: User): PublicUser {
-  return { id: user.id, username: user.username, display_name: user.display_name, email: user.email };
+  return { id: user.id, username: user.username, display_name: user.display_name };
 }
 
 export type PrStatus = "open" | "rejected" | "merged" | "closed";
@@ -109,25 +108,22 @@ export const USERNAME_PATTERN = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$
 export const MIN_PASSWORD_LENGTH = 8;
 
 export const usersRepo = {
-  /** Throws a user-facing message on a bad or taken username/email, or a
+  /** Throws a user-facing message on a bad or taken username, or a
    * password that is too short. The password is hashed, never stored. */
-  create(input: { username: string; displayName?: string; email: string; password: string }): User {
+  create(input: { username: string; displayName?: string; password: string }): User {
     const username = input.username.trim();
-    const email = input.email.trim();
     if (!USERNAME_PATTERN.test(username)) {
       throw new Error("Username may only contain letters, numbers and single hyphens, and cannot start or end with a hyphen.");
     }
-    if (!/^[^\s@]+@[^\s@]+$/.test(email)) throw new Error("Enter a valid email address.");
     if (input.password.length < MIN_PASSWORD_LENGTH) {
       throw new Error(`Password must be at least ${MIN_PASSWORD_LENGTH} characters.`);
     }
     if (usersRepo.findByUsername(username)) throw new Error(`The username "${username}" is already taken.`);
-    if (usersRepo.findByEmail(email)) throw new Error("An account with that email already exists.");
 
     const id = nanoid(10);
     getDb()
-      .prepare(`INSERT INTO users (id, username, display_name, email, password_hash) VALUES (?, ?, ?, ?, ?)`)
-      .run(id, username, input.displayName?.trim() || username, email, hashPassword(input.password));
+      .prepare(`INSERT INTO users (id, username, display_name, password_hash) VALUES (?, ?, ?, ?)`)
+      .run(id, username, input.displayName?.trim() || username, hashPassword(input.password));
     return usersRepo.get(id)!;
   },
   get(id: string): User | undefined {
@@ -135,9 +131,6 @@ export const usersRepo = {
   },
   findByUsername(username: string): User | undefined {
     return getDb().prepare(`SELECT * FROM users WHERE username = ?`).get(username) as User | undefined;
-  },
-  findByEmail(email: string): User | undefined {
-    return getDb().prepare(`SELECT * FROM users WHERE email = ?`).get(email) as User | undefined;
   },
   list(): User[] {
     return getDb().prepare(`SELECT * FROM users ORDER BY created_at ASC`).all() as User[];
@@ -148,10 +141,8 @@ export const usersRepo = {
     }
     getDb().prepare(`UPDATE users SET password_hash = ? WHERE id = ?`).run(hashPassword(password), id);
   },
-  /** Accepts a username or an email as the login. */
-  authenticate(login: string, password: string): User | undefined {
-    const trimmed = login.trim();
-    const user = usersRepo.findByUsername(trimmed) ?? usersRepo.findByEmail(trimmed);
+  authenticate(username: string, password: string): User | undefined {
+    const user = usersRepo.findByUsername(username.trim());
     if (!user) return undefined;
     return verifyPasswordHash(password, user.password_hash) ? user : undefined;
   },

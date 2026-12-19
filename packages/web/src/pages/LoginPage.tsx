@@ -14,10 +14,8 @@ export function LoginPage({ mode }: { mode: "login" | "signup" }) {
   const next = safeNext(params.get("next"));
   const { setUser } = useAuth();
 
-  const [login, setLogin] = useState("");
   const [username, setUsername] = useState("");
   const [displayName, setDisplayName] = useState("");
-  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -29,8 +27,8 @@ export function LoginPage({ mode }: { mode: "login" | "signup" }) {
     try {
       const { user } =
         mode === "login"
-          ? await api.login(login, password)
-          : await api.signup({ username, displayName, email, password });
+          ? await api.login(username, password)
+          : await api.signup({ username, displayName, password });
       setUser(user);
       navigate(next);
     } catch (err: any) {
@@ -47,32 +45,16 @@ export function LoginPage({ mode }: { mode: "login" | "signup" }) {
       <form className="card" onSubmit={handleSubmit}>
         <h2 style={{ marginTop: 0 }}>{mode === "login" ? "Sign in to Git Law" : "Create your account"}</h2>
 
-        {mode === "login" ? (
+        <div className="field">
+          <label htmlFor="username">Username</label>
+          <input id="username" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} autoFocus />
+        </div>
+
+        {mode === "signup" && (
           <div className="field">
-            <label htmlFor="login">Username or email</label>
-            <input id="login" autoComplete="username" value={login} onChange={(e) => setLogin(e.target.value)} autoFocus />
+            <label htmlFor="displayName">Name (optional)</label>
+            <input id="displayName" autoComplete="name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
           </div>
-        ) : (
-          <>
-            <div className="field">
-              <label htmlFor="username">Username</label>
-              <input
-                id="username"
-                autoComplete="username"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                autoFocus
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="displayName">Name (optional)</label>
-              <input id="displayName" autoComplete="name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
-            </div>
-            <div className="field">
-              <label htmlFor="email">Email</label>
-              <input id="email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-            </div>
-          </>
         )}
 
         <div className="field">
