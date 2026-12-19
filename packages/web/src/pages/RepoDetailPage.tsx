@@ -48,6 +48,8 @@ function ClonePopover({ repo, onClose, onCloned }: { repo: Repo; onClose: () => 
   const [copied, setCopied] = useState(false);
   const [cloning, setCloning] = useState(false);
   const [cloneError, setCloneError] = useState<string | null>(null);
+  // Chrome refused to let the page create the clone's .git folder.
+  const [gitBlocked, setGitBlocked] = useState(false);
   const cloneUrl = repo.cloneUrl;
 
   const otherBranches = (repo.branches ?? [])
@@ -78,6 +80,13 @@ function ClonePopover({ repo, onClose, onCloned }: { repo: Repo; onClose: () => 
       return;
     }
     setCloning(true);
+    setGitBlocked(false);
+    // Whether the repo's folder is new: if the clone fails, a folder this
+    // attempt made is taken away again rather than left behind half-made.
+    const existed = await parent.getDirectoryHandle(repo.name).then(
+      () => true,
+      () => false
+    );
     try {
       const sub = await parent.getDirectoryHandle(repo.name, { create: true });
       const fs = new FsaFs(sub, repo);
@@ -86,7 +95,13 @@ function ClonePopover({ repo, onClose, onCloned }: { repo: Repo; onClose: () => 
       await saveDirHandle(repo.id, sub);
       onCloned();
     } catch (e: any) {
-      setCloneError(e.message);
+      if (!existed) await parent.removeEntry(repo.name, { recursive: true }).catch(() => {});
+      // Chrome doesn't let web pages create a .git folder (git runs what its
+      // config and hooks say, so a page that could write them could run
+      // programs on this computer). Nothing to work around: clone in a
+      // terminal, then link the folder.
+      if (e?.name === "SecurityError" && /\.git\b/.test(String(e?.message))) setGitBlocked(true);
+      else setCloneError(e.message);
     } finally {
       setCloning(false);
     }
@@ -115,12 +130,26 @@ function ClonePopover({ repo, onClose, onCloned }: { repo: Repo; onClose: () => 
             <p style={{ color: "var(--muted)", fontSize: 12, marginTop: 4 }}>
               No terminal needed — pick a folder on this machine and it does the same thing: clones the repo into a{" "}
               <span className="mono">{repo.name}</span> subfolder there, checks out every branch, and links it in
-              the Local tab.
+              the Local tab. Newer versions of Chrome don't allow this; if yours doesn't, use the command above.
             </p>
             <button onClick={handleCloneFromBrowser} disabled={cloning}>
               {cloning ? "Cloning…" : "Choose folder & clone"}
             </button>
             {cloneError && <p style={{ color: "var(--danger)", fontSize: 12 }}>{cloneError}</p>}
+            {gitBlocked && (
+              <div style={{ fontSize: 12, marginTop: 8 }}>
+                <p style={{ color: "var(--danger)", margin: "0 0 6px" }}>
+                  Chrome won't let websites create a <span className="mono">.git</span> folder, so the clone can't be
+                  made from the browser. Nothing was left in the folder you picked.
+                </p>
+                <p style={{ color: "var(--muted)", margin: "0 0 8px" }}>
+                  Run the command above in a terminal instead, then link the new{" "}
+                  <span className="mono">{repo.name}</span> folder in the Local tab with Choose folder. Everything
+                  else in the Local tab works on a clone made that way.
+                </p>
+                <button onClick={onCloned}>Open the Local tab</button>
+              </div>
+            )}
           </>
         )}
       </div>
