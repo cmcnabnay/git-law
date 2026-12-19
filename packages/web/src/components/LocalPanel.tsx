@@ -24,6 +24,7 @@ import {
   type LocalFileEntry,
 } from "../local/localGit.js";
 import { isPreviewableDocument, docxBytesToHtml } from "../local/docxPreview.js";
+import { FileViewer, fileKind } from "./FileViewer.js";
 // Deep imports, like docxPreview's: browser-safe modules only.
 import { htmlToNumberedText } from "@gitlaw/core/src/diff/numberedText.js";
 import { overlayLocalEdits, unchangedText, type EditableChange } from "@gitlaw/core/src/diff/editableRedline.js";
@@ -52,6 +53,8 @@ export function LocalPanel({ repo, onPushed }: { repo: Repo; onPushed?: () => vo
 
   const [previewPath, setPreviewPath] = useState<string | null>(null);
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
+  // Any file that isn't .docx: its bytes, for the general file viewer.
+  const [previewBytes, setPreviewBytes] = useState<Uint8Array | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
 
@@ -248,11 +251,14 @@ export function LocalPanel({ repo, onPushed }: { repo: Repo; onPushed?: () => vo
     setError(null);
     setPreviewPath(path);
     setPreviewHtml(null);
+    setPreviewBytes(null);
     setPreviewError(null);
     setPreviewMode("document");
     setEditorChanges(null);
     setEditorError(null);
-    if (!isPreviewableDocument(path)) {
+    // mammoth can't read legacy .doc files in the browser; the Remote tab
+    // (which converts on the server) can.
+    if (fileKind(path) === "word" && !isPreviewableDocument(path)) {
       setPreviewError("not-supported");
       return;
     }
@@ -260,7 +266,8 @@ export function LocalPanel({ repo, onPushed }: { repo: Repo; onPushed?: () => vo
     try {
       const fs = new FsaFs(handle, repo);
       const data = (await fs.promises.readFile(path)) as Uint8Array;
-      setPreviewHtml(await docxBytesToHtml(data));
+      if (isPreviewableDocument(path)) setPreviewHtml(await docxBytesToHtml(data));
+      else setPreviewBytes(data);
     } catch (e: any) {
       setPreviewError(e.message);
     } finally {
@@ -559,9 +566,15 @@ export function LocalPanel({ repo, onPushed }: { repo: Repo; onPushed?: () => vo
 
           {!showChanges && !previewLoading && previewError === "not-supported" && (
             <p style={{ color: "var(--muted)" }}>
-              Git Law can only render <code className="mono">.docx</code> files in the browser. This file is a
-              different format, so there's no inline preview — use Download above to open it.
+              Legacy <code className="mono">.doc</code> files can't be previewed from your local folder. Push it and
+              open it from the Remote tab, or use Download above to open it in Word.
             </p>
+          )}
+
+          {!showChanges && !previewLoading && !previewError && previewBytes && (
+            <div style={{ marginTop: 12 }}>
+              <FileViewer path={previewPath} source={{ bytes: previewBytes }} />
+            </div>
           )}
 
           {!showChanges && !previewLoading && previewError && previewError !== "not-supported" && (
