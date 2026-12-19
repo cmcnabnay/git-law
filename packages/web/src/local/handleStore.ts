@@ -57,3 +57,17 @@ export async function queryReadWritePermission(handle: FileSystemDirectoryHandle
 export async function requestReadWritePermission(handle: FileSystemDirectoryHandle): Promise<PermissionState> {
   return handle.requestPermission({ mode: "readwrite" });
 }
+
+// Chrome refuses web pages access to a repo's .git/config (it controls
+// commands git runs automatically). The Local tab's own copy of those
+// settings lives here instead, one per repo, next to its folder handle.
+const configKey = (repoId: string) => `git-config:${repoId}`;
+
+export async function loadStoredGitConfig(repoId: string): Promise<string | null> {
+  const text = await withStore<string | undefined>("readonly", (store) => store.get(configKey(repoId)));
+  return text ?? null;
+}
+
+export async function saveStoredGitConfig(repoId: string, text: string): Promise<void> {
+  await withStore("readwrite", (store) => store.put(text, configKey(repoId)));
+}

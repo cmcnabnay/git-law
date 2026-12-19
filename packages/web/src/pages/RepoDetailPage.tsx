@@ -79,7 +79,7 @@ function ClonePopover({ repo, onClose, onCloned }: { repo: Repo; onClose: () => 
     setCloning(true);
     try {
       const sub = await parent.getDirectoryHandle(repo.name, { create: true });
-      const fs = new FsaFs(sub);
+      const fs = new FsaFs(sub, repo);
       await cloneRepo(fs, cloneUrl);
       await syncFromRemote(fs); // local branch for every remote branch besides the default, same as the command-line version above
       await saveDirHandle(repo.id, sub);

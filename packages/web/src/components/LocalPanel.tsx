@@ -101,7 +101,7 @@ export function LocalPanel({ repo, onPushed }: { repo: Repo; onPushed?: () => vo
       setPhase("not-a-repo");
       return;
     }
-    const fs = new FsaFs(dirHandle);
+    const fs = new FsaFs(dirHandle, repo);
     const identity = await getGitIdentity(fs);
     if (!identity.name || !identity.email) {
       await setGitIdentity(fs, PLACEHOLDER_IDENTITY);
@@ -113,7 +113,7 @@ export function LocalPanel({ repo, onPushed }: { repo: Repo; onPushed?: () => vo
   async function refreshStatus(dirHandle: FileSystemDirectoryHandle) {
     setError(null);
     try {
-      const fs = new FsaFs(dirHandle);
+      const fs = new FsaFs(dirHandle, repo);
       const s = await getStatus(fs);
       setStatus(s);
       setOriginPr(
@@ -180,7 +180,7 @@ export function LocalPanel({ repo, onPushed }: { repo: Repo; onPushed?: () => vo
     setBusy("checkout");
     setError(null);
     try {
-      const fs = new FsaFs(handle);
+      const fs = new FsaFs(handle, repo);
       await checkoutBranch(fs, branch);
       await refreshStatus(handle);
     } catch (e: any) {
@@ -195,7 +195,7 @@ export function LocalPanel({ repo, onPushed }: { repo: Repo; onPushed?: () => vo
     setBusy("commit");
     setError(null);
     try {
-      const fs = new FsaFs(handle);
+      const fs = new FsaFs(handle, repo);
       await addAndCommitAll(fs, commitMessage.trim());
       setCommitMessage("");
       await refreshStatus(handle);
@@ -211,7 +211,7 @@ export function LocalPanel({ repo, onPushed }: { repo: Repo; onPushed?: () => vo
     setBusy("push");
     setError(null);
     try {
-      const fs = new FsaFs(handle);
+      const fs = new FsaFs(handle, repo);
       await pushBranch(fs, status.currentBranch);
       await refreshStatus(handle);
       onPushed?.();
@@ -228,7 +228,7 @@ export function LocalPanel({ repo, onPushed }: { repo: Repo; onPushed?: () => vo
     setError(null);
     setSyncMsg(null);
     try {
-      const fs = new FsaFs(handle);
+      const fs = new FsaFs(handle, repo);
       const { created } = await syncFromRemote(fs);
       setSyncMsg(
         created.length > 0
@@ -258,7 +258,7 @@ export function LocalPanel({ repo, onPushed }: { repo: Repo; onPushed?: () => vo
     }
     setPreviewLoading(true);
     try {
-      const fs = new FsaFs(handle);
+      const fs = new FsaFs(handle, repo);
       const data = (await fs.promises.readFile(path)) as Uint8Array;
       setPreviewHtml(await docxBytesToHtml(data));
     } catch (e: any) {
@@ -282,7 +282,7 @@ export function LocalPanel({ repo, onPushed }: { repo: Repo; onPushed?: () => vo
     setEditorError(null);
     setEditorChanges(null);
     try {
-      const fs = new FsaFs(handle);
+      const fs = new FsaFs(handle, repo);
       const [detail, head, bytes] = await Promise.all([
         originPr ? api.getPr(repo.id, originPr.id) : null,
         // 404s when the file doesn't exist in that version.
@@ -305,7 +305,7 @@ export function LocalPanel({ repo, onPushed }: { repo: Repo; onPushed?: () => vo
 
   async function handleSaveEdits(original: EditorContent, edited: EditorContent) {
     if (!handle || !previewPath) return;
-    const fs = new FsaFs(handle);
+    const fs = new FsaFs(handle, repo);
     const bytes = (await fs.promises.readFile(previewPath)) as Uint8Array;
     await fs.promises.writeFile(previewPath, await saveEditsToDocx(bytes, original, edited));
     await refreshStatus(handle);
@@ -315,7 +315,7 @@ export function LocalPanel({ repo, onPushed }: { repo: Repo; onPushed?: () => vo
     if (!handle) return;
     setError(null);
     try {
-      const fs = new FsaFs(handle);
+      const fs = new FsaFs(handle, repo);
       const data = (await fs.promises.readFile(path)) as Uint8Array;
       const blob = new Blob([new Uint8Array(data)]);
       const url = URL.createObjectURL(blob);
@@ -337,7 +337,7 @@ export function LocalPanel({ repo, onPushed }: { repo: Repo; onPushed?: () => vo
     setBusy("branch");
     setError(null);
     try {
-      const fs = new FsaFs(handle);
+      const fs = new FsaFs(handle, repo);
       await createBranch(fs, newBranchName.trim(), newBranchFrom);
       setNewBranchName("");
       setShowCreateBranch(false);
