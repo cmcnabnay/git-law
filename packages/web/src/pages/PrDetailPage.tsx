@@ -35,6 +35,8 @@ export function PrDetailPage() {
   const [compareTo, setCompareTo] = useState<string | null>(null);
   const [revisionBranch, setRevisionBranch] = useState("");
   const [createdBranch, setCreatedBranch] = useState<string | null>(null);
+  // What syncing the folder did on the way, e.g. "Pulled … into master."
+  const [syncNote, setSyncNote] = useState<string | null>(null);
   const [revisionError, setRevisionError] = useState<string | null>(null);
   // No local folder linked for this account: point to the Local tab.
   const [noFolder, setNoFolder] = useState(false);
@@ -98,6 +100,7 @@ export function PrDetailPage() {
     setRevisionError(null);
     setNoFolder(false);
     setCreatedBranch(null);
+    setSyncNote(null);
     try {
       const handle = await loadDirHandle(user.id, repo.id);
       if (!handle) {
@@ -109,7 +112,24 @@ export function PrDetailPage() {
         throw new Error("Access to your local folder wasn't granted, so the branch couldn't be made.");
       }
       await api.recordRevisionOrigin(repoId, prId, name);
-      await createBranchFromCommit(new FsaFs(handle, fsaRepo(repo, user.id)), name, detail.pr.head_sha);
+      const r = await createBranchFromCommit(
+        new FsaFs(handle, fsaRepo(repo, user.id)),
+        name,
+        detail.pr.head_sha,
+        user.display_name
+      );
+      const pulled = [...r.updated, ...r.merged, ...r.created];
+      const leftAlone = [...r.diverged, ...r.conflicted, ...r.skippedDirty];
+      setSyncNote(
+        [
+          pulled.length ? `Synced your folder first: brought in ${pulled.join(", ")}.` : "Synced your folder first: it already matched the server.",
+          leftAlone.length
+            ? `${leftAlone.join(", ")} changed both here and on the server, so ${leftAlone.length === 1 ? "it was" : "they were"} left alone; Sync from the Local tab to merge.`
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" ")
+      );
       setCreatedBranch(name);
       setRevisionBranch("");
     } catch (e: any) {
@@ -273,7 +293,7 @@ export function PrDetailPage() {
         <form className="card" onSubmit={handleCreateRevisionBranch}>
           <h3 style={{ marginTop: 0 }}>Revise on a new branch</h3>
           <p style={{ color: "var(--muted)", fontSize: 13, marginTop: 0 }}>
-            Makes a new branch in your local folder, off the latest version of{" "}
+            Syncs your local folder with the server, then makes a new branch in it, off the latest version of{" "}
             <span className="mono">{pr.branch}</span>, and switches to it. Open a document from the Local tab and
             click the pencil to edit it against this pull request's redline. Nothing goes to the server until you
             push; pushing opens a pull request for the other side to decide.
@@ -298,6 +318,9 @@ export function PrDetailPage() {
               Created <span className="mono">{createdBranch}</span> in your local folder from {pr.branch}, and switched
               to it. <Link to={`/repos/${repo.id}?tab=local`}>Open the Local tab</Link>.
             </p>
+          )}
+          {createdBranch && syncNote && (
+            <p style={{ color: "var(--muted)", fontSize: 13, marginBottom: 0 }}>{syncNote}</p>
           )}
           {noFolder && (
             <p style={{ fontSize: 13, marginBottom: 0 }}>
