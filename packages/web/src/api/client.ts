@@ -30,6 +30,12 @@ export interface BranchInfo {
   lastCommitMessage: string;
   lastCommitAuthorEmail: string;
   lastCommitDate: string;
+  /** Whether the signed-in account may push to it, and edit, commit on it in
+   * the Local tab: branches belong to the side that created them. */
+  canEdit: boolean;
+  /** Why not, when it can't. */
+  lockedReason: string | null;
+  createdBy: { username: string; display_name: string } | null;
 }
 
 export type PrStatus = "open" | "rejected" | "merged" | "closed";
@@ -42,7 +48,17 @@ export interface PullRequest {
   status: PrStatus;
   base_branch: string | null;
   author_email: string | null;
+  author_id?: string | null;
   turn_email: string | null;
+  /** Who pushed the PR's branch (null for older PRs). */
+  author?: { username: string; display_name: string } | null;
+  /** Whether the signed-in account may accept or reject it: only the side
+   * that didn't write it can. */
+  canReview?: boolean;
+  /** Who decides it, in words. */
+  reviewers?: string;
+  /** Why the signed-in account can't, when it can't. */
+  reviewNote?: string | null;
   head_sha: string;
   base_sha: string;
   created_at: string;

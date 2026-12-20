@@ -43,6 +43,9 @@ export interface PullRequest {
   title: string | null;
   base_branch: string | null;
   author_email: string | null;
+  /** The account that pushed the PR's branch; null for PRs from before
+   * this was recorded. */
+  author_id: string | null;
   turn_email: string | null;
   head_sha: string;
   base_sha: string;
@@ -245,14 +248,15 @@ export const prRepo = {
     baseSha: string;
     baseBranch: string | null;
     authorEmail: string | null;
+    authorId?: string | null;
     turnEmail: string | null;
   }): PullRequest {
     const id = nanoid(10);
     getDb()
       .prepare(
         `INSERT INTO pull_requests
-           (id, repo_id, branch, target_branch, status, author_email, turn_email, head_sha, base_sha, base_branch)
-         VALUES (?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`
+           (id, repo_id, branch, target_branch, status, author_email, author_id, turn_email, head_sha, base_sha, base_branch)
+         VALUES (?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -260,6 +264,7 @@ export const prRepo = {
         input.branch,
         input.targetBranch,
         input.authorEmail,
+        input.authorId ?? null,
         input.turnEmail,
         input.headSha,
         input.baseSha,

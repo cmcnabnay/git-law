@@ -234,6 +234,9 @@ function LinkedLocalPanel({ repo, user }: { repo: Repo; user: User }) {
   }
 
   const changeByPath = new Map(changes.map((c) => [c.path, c.change]));
+  // Branches on the server that belong to the other side: read-only here.
+  const lockedBranches = new Map((repo.branches ?? []).filter((b) => !b.canEdit).map((b) => [b.name, b]));
+  const currentLock = status?.currentBranch ? lockedBranches.get(status.currentBranch) : undefined;
   const deleted = changes.filter((c) => c.change === "deleted");
 
   if (!SUPPORTED) {
@@ -312,13 +315,18 @@ function LinkedLocalPanel({ repo, user }: { repo: Repo; user: User }) {
           <select value={status.currentBranch ?? ""} onChange={(e) => handleCheckout(e.target.value)} disabled={busy !== null}>
             {status.branches.map((b) => (
               <option key={b.name} value={b.name}>
-                {b.name}
+                {lockedBranches.has(b.name) ? `🔒 ${b.name}` : b.name}
               </option>
             ))}
           </select>
           <span style={{ color: "var(--muted)", fontSize: 13 }}>
             {status.dirty ? "uncommitted changes" : "clean"} · <span className="mono">{handle?.name}</span>
           </span>
+          {currentLock && (
+            <span className="change-tag deleted" title={currentLock.lockedReason ?? undefined}>
+              read-only{currentLock.createdBy ? `: ${currentLock.createdBy.username}'s branch` : ""}
+            </span>
+          )}
         </div>
         <div style={{ display: "flex", gap: 8 }}>
           <button onClick={handleSync} disabled={busy !== null}>

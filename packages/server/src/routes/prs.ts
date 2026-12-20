@@ -8,12 +8,17 @@ import {
   addComment,
   createRevisionBranch,
   computePrDiff,
+  reviewAccess,
+  prAuthorId,
+  usersRepo,
+  type PullRequest,
+  type Repo,
   branchExists,
   branchHeadSha,
   type FileDiff,
 } from "@gitlaw/core";
 import { asyncHandler } from "../asyncHandler.js";
-import { requireOwner, requireUser, requireWriter } from "../auth.js";
+import { requireOwner, requireUser } from "../auth.js";
 
 export const prsRouter = Router({ mergeParams: true });
 
@@ -24,6 +29,19 @@ interface PrParams extends RepoParams {
   prId: string;
 }
 
+/** The signed-in account, if it may accept or reject `pr`: the side that
+ * didn't write it (see negotiation.ts). Sends 401/403 otherwise. */
+function requireReviewer(req: import("express").Request<any>, res: import("express").Response, repo: Repo, pr: PullRequest) {
+  const user = requireUser(req, res);
+  if (!user) return null;
+  const review = reviewAccess(user, repo, pr);
+  if (!review.canReview) {
+    res.status(403).json({ error: review.reason ?? "You can't review this pull request." });
+    return null;
+  }
+  return user;
+}
+
 // Git's "this ref doesn't exist" sentinel (all-zero object id) can end up
 // stored on an already-corrupted row from before this validation existed —
 // never hand that to a git command, it isn't a real commit.
@@ -32,11 +50,24 @@ function isRealCommit(sha: string): boolean {
   return VALID_SHA.test(sha) && !/^0+$/.test(sha);
 }
 
+/** Who wrote the PR, and who decides it (see negotiation.ts). */
+function prSides(req: import("express").Request<any>, repo: Repo, pr: PullRequest) {
+  const authorId = prAuthorId(repo, pr);
+  const author = authorId ? usersRepo.get(authorId) : undefined;
+  const review = reviewAccess(req.user, repo, pr);
+  return {
+    author: author ? { username: author.username, display_name: author.display_name } : null,
+    canReview: review.canReview,
+    reviewers: review.reviewers,
+    reviewNote: review.reason,
+  };
+}
+
 prsRouter.get<RepoParams>("/", (req, res) => {
   const repo = reposRepo.get(req.params.repoId);
   if (!repo) return res.status(404).json({ error: "repo not found" });
   const status = req.query.status as "open" | "rejected" | "merged" | "closed" | undefined;
-  res.json(prRepo.listForRepo(repo.id, status));
+  res.json(prRepo.listForRepo(repo.id, status).map((pr) => ({ ...pr, ...prSides(req, repo, pr) })));
 });
 
 prsRouter.get<PrParams>(
@@ -67,7 +98,7 @@ prsRouter.get<PrParams>(
         : [];
 
     res.json({
-      pr,
+      pr: { ...pr, ...prSides(req, repo, pr) },
       events: eventsRepo.listForPr(pr.id),
       diffs,
       compareBranch,
@@ -94,12 +125,12 @@ prsRouter.post<PrParams>(
     if (!repo) return res.status(404).json({ error: "repo not found" });
     const pr = prRepo.get(req.params.prId);
     if (!pr || pr.repo_id !== repo.id) return res.status(404).json({ error: "pull request not found" });
-    const writer = requireWriter(req, res, repo);
-    if (!writer) return;
+    const reviewer = requireReviewer(req, res, repo, pr);
+    if (!reviewer) return;
     if (pr.status !== "open") return res.status(409).json({ error: `PR is already ${pr.status}` });
 
     try {
-      const updated = await approvePr(pr.id, writer.username);
+      const updated = await approvePr(pr.id, reviewer.username);
       res.json(updated);
     } catch (err) {
       res.status(422).json({ error: (err as Error).message });
@@ -112,11 +143,11 @@ prsRouter.post<PrParams>("/:prId/reject", (req, res) => {
   if (!repo) return res.status(404).json({ error: "repo not found" });
   const pr = prRepo.get(req.params.prId);
   if (!pr || pr.repo_id !== repo.id) return res.status(404).json({ error: "pull request not found" });
-  const writer = requireWriter(req, res, repo);
-  if (!writer) return;
+  const reviewer = requireReviewer(req, res, repo, pr);
+  if (!reviewer) return;
   if (pr.status !== "open") return res.status(409).json({ error: `PR is already ${pr.status}` });
 
-  const updated = rejectPr(pr.id, writer.username, req.body?.comment ?? null);
+  const updated = rejectPr(pr.id, reviewer.username, req.body?.comment ?? null);
   res.json(updated);
 });
 
@@ -127,12 +158,13 @@ prsRouter.post<PrParams>("/:prId/revision-branch", (req, res) => {
   if (!repo) return res.status(404).json({ error: "repo not found" });
   const pr = prRepo.get(req.params.prId);
   if (!pr || pr.repo_id !== repo.id) return res.status(404).json({ error: "pull request not found" });
-  if (!requireUser(req, res)) return;
+  const user = requireUser(req, res);
+  if (!user) return;
   const name = typeof req.body?.branch === "string" ? req.body.branch.trim() : "";
   if (!name) return res.status(400).json({ error: "branch is required" });
 
   try {
-    res.status(201).json(createRevisionBranch(pr.id, name));
+    res.status(201).json(createRevisionBranch(pr.id, name, user.id));
   } catch (err) {
     res.status(422).json({ error: (err as Error).message });
   }

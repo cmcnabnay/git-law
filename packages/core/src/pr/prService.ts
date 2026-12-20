@@ -3,6 +3,7 @@ import { commitAuthorEmail } from "../git/bareRepo.js";
 import { detectParentBranch, createBranchAt } from "../git/branches.js";
 import { mergeBranchIntoMain } from "../git/merge.js";
 import { ensureDefaultBranch } from "../repoService.js";
+import { branchCreatorsRepo } from "../negotiation.js";
 
 // Git signals "this ref was deleted" in a push update by sending the
 // all-zero object id as the new sha, instead of a real commit sha.
@@ -21,9 +22,22 @@ const ZERO_SHA_PATTERN = /^0+$/;
  * into head_sha would leave the PR pointing at a commit that doesn't exist,
  * breaking any later attempt to diff it.
  */
-export function createOrUpdatePr(repoId: string, branch: string, newSha: string): PullRequest | null {
+export function createOrUpdatePr(
+  repoId: string,
+  branch: string,
+  newSha: string,
+  push: { pusherId?: string | null; oldSha?: string } = {}
+): PullRequest | null {
   let repo = reposRepo.get(repoId);
   if (!repo) throw new Error(`Unknown repo: ${repoId}`);
+
+  // Record who made the branch (see negotiation.ts): the account whose push
+  // created it. A deleted branch forgets its creator.
+  if (ZERO_SHA_PATTERN.test(newSha)) branchCreatorsRepo.delete(repoId, branch);
+  else if (push.pusherId && push.oldSha !== undefined && ZERO_SHA_PATTERN.test(push.oldSha)) {
+    branchCreatorsRepo.set(repoId, branch, push.pusherId);
+  }
+
   if (branch === repo.default_branch) return null;
 
   const existing = prRepo.findAnyByBranch(repoId, branch);
@@ -64,6 +78,7 @@ export function createOrUpdatePr(repoId: string, branch: string, newSha: string)
     baseSha: parent.sha,
     baseBranch: parent.branch,
     authorEmail,
+    authorId: branchCreatorsRepo.get(repoId, branch) ?? push.pusherId ?? null,
     turnEmail: null,
   });
   eventsRepo.insert({ prId: pr.id, type: "created", actorEmail: authorEmail, sha: newSha });
@@ -99,13 +114,18 @@ export function rejectPr(prId: string, actorEmail: string | null, comment: strin
 /** Creates `newBranch` at the PR branch's current head, so the rejected
  * draft can be revised on a fresh branch, and records the PR it came from
  * (see branchOriginsRepo) so the Local tab can show that PR's redline. */
-export function createRevisionBranch(prId: string, newBranch: string): { branch: string; sourcePr: PullRequest } {
+export function createRevisionBranch(
+  prId: string,
+  newBranch: string,
+  creatorId?: string
+): { branch: string; sourcePr: PullRequest } {
   const pr = prRepo.get(prId);
   if (!pr) throw new Error(`Unknown pull request: ${prId}`);
   const repo = reposRepo.get(pr.repo_id);
   if (!repo) throw new Error(`Unknown repo: ${pr.repo_id}`);
   createBranchAt(repo.bare_path, newBranch, pr.head_sha);
   branchOriginsRepo.set(repo.id, newBranch, pr.id);
+  if (creatorId) branchCreatorsRepo.set(repo.id, newBranch, creatorId);
   return { branch: newBranch, sourcePr: pr };
 }
 

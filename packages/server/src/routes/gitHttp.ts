@@ -3,7 +3,8 @@ import { Router } from "express";
 import { spawn } from "node:child_process";
 import zlib from "node:zlib";
 import backend from "git-http-backend";
-import { canWriteDefaultBranch, reposRepo, usersRepo, type User } from "@gitlaw/core";
+import { branchAccess, canWriteDefaultBranch, listBranches, reposRepo, usersRepo, type User } from "@gitlaw/core";
+import { HOOK_TOKEN } from "../hookToken.js";
 
 export const gitHttpRouter = Router();
 
@@ -54,10 +55,25 @@ gitHttpRouter.all("/:repoId.git/*", (req: import("express").Request<{ repoId: st
       return res.status(401).end("Sign in to push: use your Git Law username and password.\n");
     }
   }
+  // For a push, the repo's hooks are told who is pushing and which existing
+  // branches belong to the other side (see negotiation.ts), which the
+  // pre-receive hook refuses to let them change.
+  const locked = pusher
+    ? listBranches(repo.bare_path)
+        .map((b) => ({ branch: b.name, access: branchAccess(pusher, repo, b.name) }))
+        .filter((b) => !b.access.canEdit)
+        .map((b) => ({ branch: b.branch, reason: b.access.reason }))
+    : [];
   const env = {
     ...process.env,
     ...(pusher
-      ? { GITLAW_PUSH_DEFAULT: canWriteDefaultBranch(pusher, repo) ? "1" : "0", GITLAW_PUSHER: pusher.username }
+      ? {
+          GITLAW_PUSH_DEFAULT: canWriteDefaultBranch(pusher, repo) ? "1" : "0",
+          GITLAW_PUSHER: pusher.username,
+          GITLAW_PUSHER_ID: pusher.id,
+          GITLAW_LOCKED_BRANCHES: JSON.stringify(locked),
+          GITLAW_HOOK_TOKEN: HOOK_TOKEN,
+        }
       : {}),
   };
 

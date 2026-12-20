@@ -16,3 +16,4 @@ export * from "./diff/wordDocument.js";
 export * from "./diff/redline.js";
 export * from "./diff/prDiff.js";
 export * from "./pr/prService.js";
+export * from "./negotiation.js";

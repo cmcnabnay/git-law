@@ -25,6 +25,9 @@ function migrate(database: Database.Database): void {
   if (!prColumns.some((c) => c.name === "base_branch")) {
     database.exec(`ALTER TABLE pull_requests ADD COLUMN base_branch TEXT`);
   }
+  if (!prColumns.some((c) => c.name === "author_id")) {
+    database.exec(`ALTER TABLE pull_requests ADD COLUMN author_id TEXT REFERENCES users(id) ON DELETE SET NULL`);
+  }
 }
 
 /** Accounts used to have a required, unique email. Accounts are now

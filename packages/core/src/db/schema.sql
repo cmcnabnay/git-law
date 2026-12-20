@@ -47,6 +47,8 @@ CREATE TABLE IF NOT EXISTS pull_requests (
   title         TEXT,
   base_branch   TEXT,
   author_email  TEXT,
+  -- The Git Law account that pushed the branch (see branch_creators).
+  author_id     TEXT REFERENCES users(id) ON DELETE SET NULL,
   turn_email    TEXT,
   head_sha      TEXT NOT NULL,
   base_sha      TEXT NOT NULL,
@@ -82,6 +84,17 @@ CREATE TABLE IF NOT EXISTS branch_origins (
   branch       TEXT NOT NULL,
   source_pr_id TEXT NOT NULL REFERENCES pull_requests(id) ON DELETE CASCADE,
   created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (repo_id, branch)
+);
+
+-- Who created each branch on the server: the account whose push first made
+-- it (or who asked for it, for a revision branch). In a negotiation a branch
+-- belongs to its creator's side: only that side may push to it.
+CREATE TABLE IF NOT EXISTS branch_creators (
+  repo_id    TEXT NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+  branch     TEXT NOT NULL,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (repo_id, branch)
 );
 

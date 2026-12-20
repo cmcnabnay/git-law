@@ -3,8 +3,9 @@
  * scratch GITLAW_HOME so it never touches a real ~/.git-law. Exercises the
  * full loop: initial push, branch+push -> auto-created PR, redline diff,
  * approve -> merge (-X theirs), and reject -> re-edit-same-branch -> same
- * PR re-opened. Also checks ownership: browsing works signed out, and only
- * the repo's owner can approve or reject.
+ * PR re-opened. Also checks the negotiation rules: browsing works signed
+ * out; each branch can only be pushed by its creator's side; a PR is
+ * decided by the side that didn't write it.
  *
  * Run with: npm run e2e
  */
@@ -190,7 +191,7 @@ async function main() {
   assert.ok(mainContent.equals(bobContent), "main must now byte-equal Bob's approved version");
   console.log("[e2e] approve merged branch into main (content matches)");
 
-  // --- Reject-then-reedit loop on a second branch ---
+  // --- Reject, then the author revises their own branch ---
   git(bobDir, "checkout", "-b", "party2-edits-2");
   await genFixture(path.join(bobDir, "contract.docx"), [
     "This agreement is between Party A and Party B.",
@@ -203,6 +204,7 @@ async function main() {
   git(bobDir, "push", "origin", "party2-edits-2");
 
   const pr2 = await waitForOpenPr(repoId, "party2-edits-2");
+  assert.equal(pr2.author?.username, "bob", "the PR records who pushed it");
   const rejected = await apiPost(
     `/api/repos/${repoId}/prs/${pr2.id}/reject`,
     { comment: "30 days is too short, needs to be 60." },
@@ -211,6 +213,7 @@ async function main() {
   assert.equal(rejected.status, "rejected");
   console.log("[e2e] PR rejected with comment");
 
+  // Bob's branch is Bob's: Alice (the other side) may not push to it.
   git(aliceDir, "fetch", "origin", "party2-edits-2:party2-edits-2");
   git(aliceDir, "checkout", "party2-edits-2");
   await genFixture(path.join(aliceDir, "contract.docx"), [
@@ -221,9 +224,34 @@ async function main() {
   ]);
   git(aliceDir, "add", "contract.docx");
   git(aliceDir, "commit", "-m", "counter: 60 days notice");
-  git(aliceDir, "push", "origin", "party2-edits-2");
+  const bobBranchBefore = git(barePath, "rev-parse", "party2-edits-2").trim();
+  assert.throws(
+    () => execFileSync("git", ["-C", aliceDir, "push", "origin", "party2-edits-2"], { stdio: "pipe" }),
+    /belongs to the other side/i,
+    "pushing to the other side's branch must be refused"
+  );
+  assert.throws(
+    () => execFileSync("git", ["-C", aliceDir, "push", "origin", "--delete", "party2-edits-2"], { stdio: "pipe" }),
+    /belongs to the other side/i,
+    "deleting the other side's branch must be refused"
+  );
+  assert.equal(git(barePath, "rev-parse", "party2-edits-2").trim(), bobBranchBefore, "Bob's branch must be unchanged");
+  const aliceView = await apiGet(`/api/repos/${repoId}`, aliceCookie);
+  const lockedForAlice = aliceView.branches.find((b: any) => b.name === "party2-edits-2");
+  assert.equal(lockedForAlice.canEdit, false, "the API must report Bob's branch as read-only for Alice");
+  assert.equal(lockedForAlice.createdBy.username, "bob");
+  console.log("[e2e] the other side's branch can't be pushed to or deleted");
 
-  // Poll until the existing PR flips back to open (not a new row).
+  // Bob revises his own branch: the same PR re-opens.
+  await genFixture(path.join(bobDir, "contract.docx"), [
+    "This agreement is between Party A and Party B.",
+    "The term of this agreement is TWO years.",
+    "Party B shall pay a deposit of $500.",
+    "Party B may terminate with 45 days notice.",
+  ]);
+  git(bobDir, "add", "contract.docx");
+  git(bobDir, "commit", "-m", "meet in the middle: 45 days");
+  git(bobDir, "push", "origin", "party2-edits-2");
   let reopened: any;
   for (let i = 0; i < 50; i++) {
     reopened = await apiGet(`/api/repos/${repoId}/prs/${pr2.id}`);
@@ -232,15 +260,67 @@ async function main() {
   }
   assert.equal(reopened.pr.status, "open", "rejected PR must flip back to open on new push");
   assert.equal(reopened.pr.id, pr2.id, "must be the same PR id, not a duplicate");
-
   const allPrsForBranch = (await apiGet(`/api/repos/${repoId}/prs`)).filter(
     (p: any) => p.branch === "party2-edits-2"
   );
   assert.equal(allPrsForBranch.length, 1, "no duplicate PR row for the same branch");
+  assert.deepEqual(
+    reopened.events.map((e: any) => e.type),
+    ["created", "rejected", "pushed"]
+  );
+  console.log("[e2e] reject -> author re-edits -> same PR re-opened, event log correct");
 
-  const eventTypes = reopened.events.map((e: any) => e.type);
-  assert.deepEqual(eventTypes, ["created", "rejected", "pushed"]);
-  console.log("[e2e] reject -> re-edit -> same PR re-opened, event log correct");
+  // --- Party A answers on a branch of its own; Party B decides it ---
+  git(aliceDir, "checkout", "-b", "party1-counter");
+  git(aliceDir, "reset", "--hard", "origin/party2-edits-2");
+  await genFixture(path.join(aliceDir, "contract.docx"), [
+    "This agreement is between Party A and Party B.",
+    "The term of this agreement is TWO years.",
+    "Party B shall pay a deposit of $500.",
+    "Party B may terminate with 60 days notice.",
+  ]);
+  git(aliceDir, "add", "contract.docx");
+  git(aliceDir, "commit", "-m", "counter: 60 days notice");
+  git(aliceDir, "push", "-u", "origin", "party1-counter");
+  const pr3 = await waitForOpenPr(repoId, "party1-counter");
+  assert.equal(pr3.author?.username, "alice");
+
+  const pr3ForAlice = (await apiGet(`/api/repos/${repoId}/prs/${pr3.id}`, aliceCookie)).pr;
+  assert.equal(pr3ForAlice.canReview, false, "the side that wrote a PR can't decide it");
+  const aliceApprove3 = await apiPostRaw(`/api/repos/${repoId}/prs/${pr3.id}/approve`, {}, aliceCookie);
+  assert.equal(aliceApprove3.status, 403, "the owner can't approve their own side's PR");
+  const pr3ForBob = (await apiGet(`/api/repos/${repoId}/prs/${pr3.id}`, bobCookie)).pr;
+  assert.equal(pr3ForBob.canReview, true, "the party it answers decides it");
+  assert.match(pr3ForBob.reviewers, /bob/);
+
+  // Alice's branch is Alice's: Bob may not push to it.
+  git(bobDir, "fetch", "origin", "party1-counter:party1-counter");
+  git(bobDir, "checkout", "party1-counter");
+  git(bobDir, "commit", "--allow-empty", "-m", "sneaky edit");
+  assert.throws(
+    () => execFileSync("git", ["-C", bobDir, "push", "origin", "party1-counter"], { stdio: "pipe" }),
+    /belongs to the other side/i
+  );
+
+  const approved3 = await apiPost(`/api/repos/${repoId}/prs/${pr3.id}/approve`, {}, bobCookie);
+  assert.equal(approved3.status, "merged", "Party B accepts Party A's counter");
+  const mainAfter = execFileSync("git", ["-C", barePath, "show", "main:contract.docx"]);
+  const aliceCounter = fs.readFileSync(path.join(aliceDir, "contract.docx"));
+  assert.ok(mainAfter.equals(aliceCounter), "main must now byte-equal Alice's accepted counter");
+  console.log("[e2e] Party A's counter-branch PR is decided by Party B, not by Party A");
+
+  // --- The hook endpoint only takes notifications from the server's own pushes ---
+  const aliceId = (await apiGet("/api/auth/me", aliceCookie)).user.id;
+  const spoof = await apiPostRaw(`/api/repos/${repoId}/hook-notify`, {
+    branch: "spoofed",
+    oldSha: "0".repeat(40),
+    newSha: git(barePath, "rev-parse", "main").trim(),
+    pusherId: aliceId,
+  });
+  assert.equal(spoof.status, 403, "a notify without the hook token must be refused");
+  const spoofed = (await apiGet(`/api/repos/${repoId}/prs`)).find((p: any) => p.branch === "spoofed");
+  assert.equal(spoofed, undefined, "a refused notify must not open a PR");
+  console.log("[e2e] hook-notify refuses notifications that didn't come from the server's own pushes");
 
   console.log("\n[e2e] ALL CHECKS PASSED");
 }

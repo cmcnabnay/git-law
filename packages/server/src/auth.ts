@@ -76,17 +76,6 @@ export function isOwner(user: User | undefined, repo: Repo): boolean {
   return !!user && repo.owner_id === user.id;
 }
 
-/** Sends 401/403 and returns null unless the requester is the owner or a
- * collaborator (who may push to the default branch and approve PRs). */
-export function requireWriter(req: Request<any>, res: Response, repo: Repo): User | null {
-  const user = requireUser(req, res);
-  if (!user) return null;
-  if (!canWriteDefaultBranch(user, repo)) {
-    res.status(403).json({ error: "Only the repo's owner and collaborators can do that." });
-    return null;
-  }
-  return user;
-}
 
 /** Sends 401 when signed out, or 403 when signed in as someone other than
  * the repo's owner, and returns null; returns the owner otherwise. */

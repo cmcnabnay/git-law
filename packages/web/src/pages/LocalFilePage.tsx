@@ -180,11 +180,13 @@ export function LocalFilePage() {
   const canEdit = bytes !== null && (isDocx || isText);
   const fileChange = changes.find((c) => c.path === path)?.change ?? null;
 
-  const pushBlockedReason = !user
-    ? "Sign in to push: pushing needs a Git Law account. You can still commit."
-    : branch === repo?.default_branch && !repo?.canPush
-      ? `Only the owner and collaborators can push to ${branch}. You can still commit here; to share your changes, create a branch from the Local tab and commit there. Pushing it opens a pull request.`
-      : null;
+  // Branches belong to the side that created them (see negotiation.ts on
+  // the server): on the other side's branch this page is read-only. A
+  // branch that isn't on the server yet is the user's own.
+  const serverBranch = repo?.branches?.find((b) => b.name === branch);
+  const lockedReason = serverBranch && !serverBranch.canEdit ? serverBranch.lockedReason ?? "This branch isn't yours to change." : null;
+
+  const pushBlockedReason = !user ? "Sign in to push: pushing needs a Git Law account." : lockedReason;
 
   /** The text Edit opens with: the PR's redline for this file (when the
    * branch revises a PR), or else the default branch's version, with what
@@ -247,7 +249,7 @@ export function LocalFilePage() {
   }
 
   async function handleCommit(message: string, paths: string[]) {
-    if (!handle || !branch) return;
+    if (!handle || !branch || lockedReason) return;
     setDialogError(null);
     setDialogBusy(true);
     try {
@@ -275,6 +277,8 @@ export function LocalFilePage() {
         throw new Error(pushErrorMessage(err, branch));
       }
       await refresh(handle);
+      // A newly pushed branch now exists on the server, as the user's own.
+      api.getRepo(repo!.id).then(setRepo).catch(() => {});
       setNotice(pushed ? `Pushed ${branch}.` : `Nothing to push: ${branch} is already up to date on the server.`);
     } catch (e: any) {
       setError(e.message);
@@ -397,6 +401,13 @@ export function LocalFilePage() {
         />
       )}
 
+      {lockedReason && (
+        <div className="locked-note">
+          <strong>Read-only branch.</strong> {lockedReason} You can read it here but not edit, commit or push it.{" "}
+          <Link to={backHref}>Create a branch from it in the Local tab</Link>.
+        </div>
+      )}
+
       {error && <p style={{ color: "var(--danger)" }}>{error}</p>}
       {notice && <p className="notice">{notice}</p>}
 
@@ -406,7 +417,7 @@ export function LocalFilePage() {
             <span className="mono">{path}</span> isn't in the folder on this branch
             {fileChange === "deleted" ? " (it was deleted; Commit records the deletion)" : ""}.
           </p>
-          <button className="primary" style={{ marginTop: 12 }} onClick={openDialog} disabled={!branch}>
+          <button className="primary" style={{ marginTop: 12 }} onClick={openDialog} disabled={!branch || !!lockedReason} title={lockedReason ?? undefined}>
             Commit
           </button>
         </div>
@@ -415,14 +426,14 @@ export function LocalFilePage() {
           path={path}
           bytes={bytes}
           editing={{
-            available: canEdit,
+            available: canEdit && !lockedReason,
             active: editing,
             onStart: startEditing,
             onStop: stopEditing,
             body: editorBody,
           }}
           actions={
-            <button className="primary" onClick={openDialog} disabled={!branch}>
+            <button className="primary" onClick={openDialog} disabled={!branch || !!lockedReason} title={lockedReason ?? undefined}>
               Commit
             </button>
           }

@@ -159,7 +159,8 @@ export function PrDetailPage() {
       </div>
       <span className={`badge ${pr.status}`}>{pr.status}</span>{" "}
       <span style={{ color: "var(--muted)", fontSize: 13 }}>
-        opened by {pr.author_email ?? "unknown"}
+        opened by {pr.author ? `${pr.author.display_name} (${pr.author.username})` : (pr.author_email ?? "unknown")}
+        {pr.reviewers && <> · decided by {pr.reviewers}</>}
       </span>
 
       <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 20, marginBottom: 16 }}>
@@ -215,14 +216,19 @@ export function PrDetailPage() {
 
       {error && <p style={{ color: "var(--danger)" }}>{error}</p>}
 
-      {pr.status === "open" && !repo.canPush && (
+      {pr.status === "open" && !pr.canReview && (
         <div className="card" style={{ color: "var(--muted)", fontSize: 14 }}>
-          Only the repo's owner{repo.owner ? ` (${repo.owner.username})` : ""} and collaborators can approve or reject
-          this pull request.
+          {pr.reviewNote ?? "You can't accept or reject this pull request."}
+          {!user && (
+            <>
+              {" "}
+              <Link to={signInHref}>Sign in</Link>
+            </>
+          )}
         </div>
       )}
 
-      {pr.status === "open" && repo.canPush && (
+      {pr.status === "open" && pr.canReview && (
         <div className="card">
           <h3 style={{ marginTop: 0 }}>Review</h3>
           <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
@@ -255,8 +261,9 @@ export function PrDetailPage() {
         <form className="card" onSubmit={handleCreateRevisionBranch}>
           <h3 style={{ marginTop: 0 }}>Revise on a new branch</h3>
           <p style={{ color: "var(--muted)", fontSize: 13, marginTop: 0 }}>
-            Branches off <span className="mono">{pr.branch}</span>. In the Local tab, Sync and switch to the new branch,
-            then open a document and choose "PR changes" to edit it against this pull request's redline.
+            Branches off <span className="mono">{pr.branch}</span> as your own branch. In the Local tab, Sync and switch
+            to the new branch, then open a document and click the pencil to edit it against this pull request's
+            redline. Pushing it opens a pull request for the other side to decide.
           </p>
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
             <input

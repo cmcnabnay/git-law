@@ -6,6 +6,7 @@ import {
   usersRepo,
   collaboratorsRepo,
   canWriteDefaultBranch,
+  branchAccess,
   prRepo,
   branchOriginsRepo,
   listBranches,
@@ -60,6 +61,22 @@ export const reposRouter = Router();
 /** Who owns the repo, and whether the requester is that owner (the web UI
  * shows Settings and the approve/delete controls only when it is). The
  * server path of the bare repo is left out: visitors don't need it. */
+/** The repo's branches, each with whether the signed-in account may change
+ * it (see negotiation.ts) and who created it. */
+function branchesFor(req: Request, repo: Repo) {
+  return listBranches(repo.bare_path).map((b) => {
+    const access = branchAccess(req.user, repo, b.name);
+    return {
+      ...b,
+      canEdit: access.canEdit,
+      lockedReason: access.reason,
+      createdBy: access.createdBy
+        ? { username: access.createdBy.username, display_name: access.createdBy.display_name }
+        : null,
+    };
+  });
+}
+
 function publicRepo(req: Request, repo: Repo) {
   const { bare_path: _barePath, ...rest } = repo;
   const owner = repo.owner_id ? usersRepo.get(repo.owner_id) : undefined;
@@ -98,7 +115,7 @@ reposRouter.get("/:repoId", (req, res) => {
   const repo = ensureDefaultBranch(found);
   res.json({
     ...publicRepo(req, repo),
-    branches: listBranches(repo.bare_path),
+    branches: branchesFor(req, repo),
   });
 });
 
@@ -142,7 +159,7 @@ reposRouter.delete("/:repoId/collaborators/:username", (req, res) => {
 reposRouter.get("/:repoId/branches", (req, res) => {
   const repo = reposRepo.get(req.params.repoId);
   if (!repo) return res.status(404).json({ error: "repo not found" });
-  res.json(listBranches(repo.bare_path));
+  res.json(branchesFor(req, repo));
 });
 
 // The PR a branch was created from via "revision branch", if any —
