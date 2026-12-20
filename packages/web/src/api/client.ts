@@ -150,8 +150,9 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ comment }),
     }),
-  createRevisionBranch: (repoId: string, prId: string, branch: string) =>
-    request<{ branch: string; sourcePr: PullRequest }>(`/repos/${repoId}/prs/${prId}/revision-branch`, {
+  /** Records that `branch` (made in the user's local folder) revises this PR. */
+  recordRevisionOrigin: (repoId: string, prId: string, branch: string) =>
+    request<{ branch: string; sourcePr: PullRequest }>(`/repos/${repoId}/prs/${prId}/revision-origin`, {
       method: "POST",
       body: JSON.stringify({ branch }),
     }),

@@ -6,7 +6,7 @@ import {
   approvePr,
   rejectPr,
   addComment,
-  createRevisionBranch,
+  branchOriginsRepo,
   computePrDiff,
   reviewAccess,
   prAuthorId,
@@ -151,23 +151,24 @@ prsRouter.post<PrParams>("/:prId/reject", (req, res) => {
   res.json(updated);
 });
 
-// Branches off the PR's branch so a rejected draft can be revised; the new
-// branch remembers this PR (see GET /repos/:repoId/branch-origin).
-prsRouter.post<PrParams>("/:prId/revision-branch", (req, res) => {
+// "Revise on a new branch" makes the branch in the user's own local folder
+// (in the browser), not here; this only records which PR it revises (see GET
+// /repos/:repoId/branch-origin), so editing on it shows this PR's redline.
+// The branch reaches the server when it's pushed, as the pusher's own.
+prsRouter.post<PrParams>("/:prId/revision-origin", (req, res) => {
   const repo = reposRepo.get(req.params.repoId);
   if (!repo) return res.status(404).json({ error: "repo not found" });
   const pr = prRepo.get(req.params.prId);
   if (!pr || pr.repo_id !== repo.id) return res.status(404).json({ error: "pull request not found" });
-  const user = requireUser(req, res);
-  if (!user) return;
+  if (!requireUser(req, res)) return;
   const name = typeof req.body?.branch === "string" ? req.body.branch.trim() : "";
   if (!name) return res.status(400).json({ error: "branch is required" });
-
-  try {
-    res.status(201).json(createRevisionBranch(pr.id, name, user.id));
-  } catch (err) {
-    res.status(422).json({ error: (err as Error).message });
+  // An existing branch's history is already settled.
+  if (branchExists(repo.bare_path, name)) {
+    return res.status(409).json({ error: `A branch named ${name} already exists on the server. Pick another name.` });
   }
+  branchOriginsRepo.set(repo.id, name, pr.id);
+  res.status(201).json({ branch: name, sourcePr: pr });
 });
 
 prsRouter.post<PrParams>("/:prId/comments", (req, res) => {

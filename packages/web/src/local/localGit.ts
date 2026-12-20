@@ -187,11 +187,31 @@ async function remoteOidOf(fs: FsaFs, branch: string): Promise<string | null> {
   return git.resolveRef({ fs, dir: DIR, ref: `refs/remotes/origin/${branch}` }).catch(() => null);
 }
 
-/** `oid` is `remote` or one of its ancestors: the server has it. */
-async function onRemote(fs: FsaFs, oid: string, remote: string | null): Promise<boolean> {
-  if (!remote) return false;
-  if (oid === remote) return true;
-  return git.isDescendent({ fs, dir: DIR, oid: remote, ancestor: oid, depth: -1 });
+/** The tips of every branch on the server, as of the last fetch or push. */
+async function remoteTips(fs: FsaFs): Promise<string[]> {
+  const names = await git.listBranches({ fs, dir: DIR, remote: "origin" }).catch(() => [] as string[]);
+  const tips = await Promise.all(
+    names
+      .filter((n) => n !== "HEAD")
+      .map((n) => git.resolveRef({ fs, dir: DIR, ref: `refs/remotes/origin/${n}` }).catch(() => null))
+  );
+  return [...new Set(tips.filter((t): t is string => !!t))];
+}
+
+/** The server has `oid` on some branch: it's one of `tips` or an ancestor of
+ * one. A new branch made off someone else's work already shares their
+ * commits with the server, before it's pushed itself. */
+async function onRemote(fs: FsaFs, oid: string, tips: string[]): Promise<boolean> {
+  for (const tip of tips) {
+    if (tip === oid) return true;
+    if (await git.isDescendent({ fs, dir: DIR, oid: tip, ancestor: oid, depth: -1 })) return true;
+  }
+  return false;
+}
+
+/** Whether the server has `branch` at all (as of the last fetch or push). */
+export async function isPublished(fs: FsaFs, branch: string): Promise<boolean> {
+  return (await remoteOidOf(fs, branch)) !== null;
 }
 
 /** The newest commit on `branch` that changed `filepath`, like the
@@ -211,20 +231,21 @@ export async function lastCommitForFile(fs: FsaFs, branch: string, filepath: str
     message: top.commit.message.split("\n")[0],
     authorName: top.commit.author.name,
     date: new Date(top.commit.author.timestamp * 1000).toISOString(),
-    pushed: await onRemote(fs, top.oid, await remoteOidOf(fs, branch)),
+    pushed: await onRemote(fs, top.oid, await remoteTips(fs)),
   };
 }
 
-/** How many commits on `branch` the server doesn't have yet (what Push
- * would send), counted back from the branch tip; stops counting at 100. */
+/** How many commits on `branch` the server doesn't have on any branch yet
+ * (what Push would send), counted back from the branch tip; stops counting
+ * at 100. */
 export async function unpushedCount(fs: FsaFs, branch: string): Promise<number> {
   const local = await git.resolveRef({ fs, dir: DIR, ref: `refs/heads/${branch}` }).catch(() => null);
   if (!local) return 0;
-  const remote = await remoteOidOf(fs, branch);
-  if (local === remote) return 0;
+  if (local === (await remoteOidOf(fs, branch))) return 0;
+  const tips = await remoteTips(fs);
   let count = 0;
   for (const entry of await git.log({ fs, dir: DIR, ref: branch, depth: 100 })) {
-    if (await onRemote(fs, entry.oid, remote)) break;
+    if (await onRemote(fs, entry.oid, tips)) break;
     count++;
   }
   return count;
@@ -366,6 +387,23 @@ export async function syncFromRemote(fs: FsaFs, fallbackName?: string): Promise<
  * target commit's files into the working directory or index (that's what
  * `git.checkout` does), so without the explicit checkout below the working
  * tree is silently left showing whatever branch was checked out before. */
+/** Fetches, then makes `newBranch` in the local folder at `commit` (e.g. a
+ * pull request's latest commit) and switches to it — `git fetch && git
+ * checkout -b <newBranch> <commit>`. Nothing is sent to the server: the
+ * branch reaches it when it's pushed. Refuses with uncommitted changes, which
+ * switching could overwrite. */
+export async function createBranchFromCommit(fs: FsaFs, newBranch: string, commit: string): Promise<void> {
+  if ((await git.listBranches({ fs, dir: DIR })).includes(newBranch)) {
+    throw new Error(`Your folder already has a branch named ${newBranch}. Pick another name.`);
+  }
+  if (await isDirty(fs)) {
+    throw new Error("Your folder has uncommitted changes. Commit them first, then create the branch.");
+  }
+  await fetchOrigin(fs);
+  await git.branch({ fs, dir: DIR, ref: newBranch, object: commit, checkout: false });
+  await git.checkout({ fs, dir: DIR, ref: newBranch, force: false });
+}
+
 export async function createBranch(fs: FsaFs, newBranch: string, fromBranch: string): Promise<void> {
   await git.branch({ fs, dir: DIR, ref: newBranch, object: fromBranch, checkout: false });
   await git.checkout({ fs, dir: DIR, ref: newBranch, force: false });

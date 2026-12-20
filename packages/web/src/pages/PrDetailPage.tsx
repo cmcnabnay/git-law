@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
-import { api, type BranchInfo, type PrDetail, type Repo } from "../api/client.js";
+import { api, type PrDetail, type Repo } from "../api/client.js";
+import { FsaFs, fsaRepo } from "../local/fsaFs.js";
+import { loadDirHandle, queryReadWritePermission, requestReadWritePermission } from "../local/handleStore.js";
+import { createBranchFromCommit } from "../local/localGit.js";
 import { RedlineDiffView } from "../components/RedlineDiffView.js";
 import { useSetRepoHeaderName } from "../context/repoHeader.js";
 import { useAuth } from "../context/auth.js";
@@ -14,14 +17,6 @@ const EVENT_LABEL: Record<string, string> = {
   closed: "closed this pull request (branch deleted)",
   comment: "commented",
 };
-
-/** "<branch>-2", or the next free "-N" if that's taken. */
-function nextRevisionName(branch: string, existing: BranchInfo[]): string {
-  const taken = new Set(existing.map((b) => b.name));
-  let n = 2;
-  while (taken.has(`${branch}-${n}`)) n++;
-  return `${branch}-${n}`;
-}
 
 export function PrDetailPage() {
   const { repoId, prId } = useParams<{ repoId: string; prId: string }>();
@@ -40,6 +35,9 @@ export function PrDetailPage() {
   const [compareTo, setCompareTo] = useState<string | null>(null);
   const [revisionBranch, setRevisionBranch] = useState("");
   const [createdBranch, setCreatedBranch] = useState<string | null>(null);
+  const [revisionError, setRevisionError] = useState<string | null>(null);
+  // No local folder linked for this account: point to the Local tab.
+  const [noFolder, setNoFolder] = useState(false);
 
   function load(compareOverride?: string) {
     if (!repoId || !prId) return;
@@ -48,7 +46,6 @@ export function PrDetailPage() {
         setRepo(r);
         setDetail(d);
         setCompareTo(d.compareBranch);
-        setRevisionBranch((current) => current || nextRevisionName(d.pr.branch, r.branches ?? []));
       })
       .catch((e) => setError(e.message));
   }
@@ -90,18 +87,33 @@ export function PrDetailPage() {
     }
   }
 
+  /** Makes the branch in the user's linked local folder, off the PR's
+   * latest commit, and switches to it; the server only records which PR it
+   * revises. It reaches the server, as theirs, when they push it. */
   async function handleCreateRevisionBranch(e: React.FormEvent) {
     e.preventDefault();
-    if (!repoId || !prId || !revisionBranch.trim()) return;
+    const name = revisionBranch.trim();
+    if (!repoId || !prId || !name || !repo || !user || !detail) return;
     setBusy(true);
-    setError(null);
+    setRevisionError(null);
+    setNoFolder(false);
+    setCreatedBranch(null);
     try {
-      const { branch } = await api.createRevisionBranch(repoId, prId, revisionBranch.trim());
-      setCreatedBranch(branch);
+      const handle = await loadDirHandle(user.id, repo.id);
+      if (!handle) {
+        setNoFolder(true);
+        return;
+      }
+      // Asking needs this click, so it's done before anything slow.
+      if ((await queryReadWritePermission(handle)) !== "granted" && (await requestReadWritePermission(handle)) !== "granted") {
+        throw new Error("Access to your local folder wasn't granted, so the branch couldn't be made.");
+      }
+      await api.recordRevisionOrigin(repoId, prId, name);
+      await createBranchFromCommit(new FsaFs(handle, fsaRepo(repo, user.id)), name, detail.pr.head_sha);
+      setCreatedBranch(name);
       setRevisionBranch("");
-      load(compareTo ?? undefined);
     } catch (e: any) {
-      setError(e.message);
+      setRevisionError(e.message);
     } finally {
       setBusy(false);
     }
@@ -261,9 +273,10 @@ export function PrDetailPage() {
         <form className="card" onSubmit={handleCreateRevisionBranch}>
           <h3 style={{ marginTop: 0 }}>Revise on a new branch</h3>
           <p style={{ color: "var(--muted)", fontSize: 13, marginTop: 0 }}>
-            Branches off <span className="mono">{pr.branch}</span> as your own branch. In the Local tab, Sync and switch
-            to the new branch, then open a document and click the pencil to edit it against this pull request's
-            redline. Pushing it opens a pull request for the other side to decide.
+            Makes a new branch in your local folder, off the latest version of{" "}
+            <span className="mono">{pr.branch}</span>, and switches to it. Open a document from the Local tab and
+            click the pencil to edit it against this pull request's redline. Nothing goes to the server until you
+            push; pushing opens a pull request for the other side to decide.
           </p>
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
             <input
@@ -278,9 +291,17 @@ export function PrDetailPage() {
           </div>
           {createdBranch && (
             <p style={{ color: "var(--success)", fontSize: 13, marginBottom: 0 }}>
-              Created <span className="mono">{createdBranch}</span> from {pr.branch}.
+              Created <span className="mono">{createdBranch}</span> in your local folder from {pr.branch}, and switched
+              to it. <Link to={`/repos/${repo.id}?tab=local`}>Open the Local tab</Link>.
             </p>
           )}
+          {noFolder && (
+            <p style={{ fontSize: 13, marginBottom: 0 }}>
+              You haven't linked a local folder to this repo yet.{" "}
+              <Link to={`/repos/${repo.id}?tab=local`}>Link one in the Local tab</Link>, then come back.
+            </p>
+          )}
+          {revisionError && <p style={{ color: "var(--danger)", fontSize: 13, marginBottom: 0 }}>{revisionError}</p>}
         </form>
       )}
 
