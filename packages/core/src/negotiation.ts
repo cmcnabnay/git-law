@@ -104,6 +104,14 @@ export function pushBlockedReason(user: User | undefined, repo: Repo): string | 
   return null;
 }
 
+/** Why no new branches can be made yet, or null once they can: branches
+ * are for proposing changes, which starts when the contract is sent. */
+export function branchCreateBlockedReason(repo: Repo): string | null {
+  return isSent(repo)
+    ? null
+    : `The negotiation hasn't started: no branches can be made until ${partyLabel(repo, "A")} sends the contract to the other party. Until then, party A works directly on ${repo.default_branch}.`;
+}
+
 /** Party A while it's a draft; nobody once it's been sent. */
 export function canPushDefault(user: User | undefined, repo: Repo): boolean {
   return !!user && partyOf(repo, user.id) === "A" && !isSent(repo);

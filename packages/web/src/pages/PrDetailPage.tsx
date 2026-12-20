@@ -285,7 +285,11 @@ export function PrDetailPage() {
               placeholder="New branch name"
               style={{ flex: 1 }}
             />
-            <button className="primary" disabled={busy || !revisionBranch.trim()}>
+            <button
+              className="primary"
+              disabled={busy || !revisionBranch.trim() || !!repo.branchCreateBlockedReason}
+              title={repo.branchCreateBlockedReason ?? undefined}
+            >
               Create branch
             </button>
           </div>

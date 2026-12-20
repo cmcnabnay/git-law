@@ -248,7 +248,7 @@ function LinkedLocalPanel({ repo, user }: { repo: Repo; user: User }) {
 
   async function handleCreateBranch(e: React.FormEvent) {
     e.preventDefault();
-    if (!handle || !newBranchName.trim() || !newBranchFrom) return;
+    if (!handle || !newBranchName.trim() || !newBranchFrom || createBlocked) return;
     setBusy("branch");
     setError(null);
     try {
@@ -274,6 +274,16 @@ function LinkedLocalPanel({ repo, user }: { repo: Repo; user: User }) {
   const toPull = remoteDiff
     ? remoteDiff.differing.reduce((n, d) => n + d.behind, 0) + remoteDiff.newOnServer.length
     : 0;
+  // New branches wait for the negotiation to start, and for the folder to
+  // have everything on the server: a branch made from an out-of-date copy
+  // would propose changes against an old version of the contract.
+  const createBlocked =
+    repo.branchCreateBlockedReason ??
+    (remoteCheck === "checking"
+      ? "Checking the server for changes first…"
+      : toPull
+        ? `The server has changes your folder doesn't (${toPull === 1 ? "1 update" : `${toPull} updates`}). Click Sync to bring them in, then create your branch.`
+        : null);
 
   if (!SUPPORTED) {
     return (
@@ -373,7 +383,11 @@ function LinkedLocalPanel({ repo, user }: { repo: Repo; user: User }) {
           >
             {busy === "sync" ? "Syncing…" : toPull ? `Sync ↓${toPull}` : "Sync"}
           </button>
-          <button onClick={() => setShowCreateBranch((v) => !v)} disabled={busy !== null}>
+          <button
+            onClick={() => setShowCreateBranch((v) => !v)}
+            disabled={busy !== null || !!createBlocked}
+            title={createBlocked ?? undefined}
+          >
             Create branch
           </button>
           <button onClick={handleForget} disabled={busy !== null}>
@@ -382,7 +396,13 @@ function LinkedLocalPanel({ repo, user }: { repo: Repo; user: User }) {
         </div>
       </div>
 
-      {showCreateBranch && (
+      {repo.branchCreateBlockedReason && (
+        <div className="locked-note">
+          <strong>Can't create a branch yet.</strong> {repo.branchCreateBlockedReason}
+        </div>
+      )}
+
+      {showCreateBranch && !createBlocked && (
         <form className="card" onSubmit={handleCreateBranch}>
           <h4 style={{ marginTop: 0 }}>Create a new branch</h4>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
@@ -409,7 +429,12 @@ function LinkedLocalPanel({ repo, user }: { repo: Repo; user: User }) {
         </form>
       )}
 
-      <SyncStatus check={remoteCheck} diff={remoteDiff} current={status.currentBranch} />
+      <SyncStatus
+        check={remoteCheck}
+        diff={remoteDiff}
+        current={status.currentBranch}
+        branchWaits={!repo.branchCreateBlockedReason}
+      />
       {error && <p style={{ color: "var(--danger)" }}>{error}</p>}
       {syncMsg && <p style={{ color: "var(--muted)", fontSize: 13 }}>{syncMsg}</p>}
       {repo.pushBlockedReason && (
@@ -476,10 +501,13 @@ function SyncStatus({
   check,
   diff,
   current,
+  branchWaits,
 }: {
   check: "checking" | "done" | "failed";
   diff: RemoteComparison | null;
   current: string | null;
+  /** Say that Create branch is off until Sync (when that's the reason). */
+  branchWaits: boolean;
 }) {
   if (check === "checking") return <p className="sync-status">Checking the server for changes…</p>;
   if (check === "failed" || !diff) {
@@ -525,14 +553,24 @@ function SyncStatus({
     );
   }
   if (!items.length) return <p className="sync-status in-sync">✓ Your folder matches the server.</p>;
+  const serverAhead = diff.newOnServer.length > 0 || diff.differing.some((d) => d.behind > 0);
   return (
     <div className="sync-status differs">
-      <strong>Your folder differs from the server:</strong>
+      <strong>
+        {serverAhead
+          ? "⬇ The server has changes your folder doesn't. Click Sync to bring them in:"
+          : "Your folder differs from the server:"}
+      </strong>
       <ul>
         {items.map((item, i) => (
           <li key={i}>{item}</li>
         ))}
       </ul>
+      {serverAhead && branchWaits && (
+        <p style={{ margin: "6px 0 0" }}>
+          Create branch is off until you Sync, so new branches start from the latest version of the contract.
+        </p>
+      )}
     </div>
   );
 }

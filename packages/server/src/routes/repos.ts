@@ -10,6 +10,7 @@ import {
   partyMembers,
   partyOf,
   pushBlockedReason,
+  branchCreateBlockedReason,
   listBranches as listRepoBranches,
   branchAccess,
   prRepo,
@@ -105,6 +106,8 @@ function publicRepo(req: Request, repo: Repo) {
     canPush: canPushDefault(req.user, repo),
     /** Why the signed-in account can't push anything here, if it can't. */
     pushBlockedReason: pushBlockedReason(req.user, repo),
+    /** Why no branches can be made yet (still a draft), or null. */
+    branchCreateBlockedReason: branchCreateBlockedReason(repo),
     cloneUrl: repoCloneUrl(loadConfig(), repo.id),
   };
 }

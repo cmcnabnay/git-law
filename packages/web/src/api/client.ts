@@ -15,6 +15,8 @@ export interface Repo {
   canPush: boolean;
   /** Why the signed-in account can't push anything here, if it can't. */
   pushBlockedReason: string | null;
+  /** Why no branches can be made yet (the contract is still a draft), or null. */
+  branchCreateBlockedReason: string | null;
   openPrCount?: number;
   branches?: BranchInfo[];
   cloneUrl: string;

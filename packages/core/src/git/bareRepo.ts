@@ -63,6 +63,8 @@ process.stdin.on("end", () => {
  * web push:
  * - GITLAW_PUSH_BLOCKED: why the pusher can't push anything at all (not a
  *   party to the negotiation, or party B before the contract is sent);
+ * - GITLAW_CREATE_BLOCKED: why new branches can't be made yet (the
+ *   contract is still a draft), or empty;
  * - GITLAW_LOCKED_BRANCHES: JSON list of { branch, reason } for existing
  *   branches that belong to the other side of the negotiation (see
  *   negotiation.ts), the default branch included for the other side;
@@ -100,15 +102,30 @@ process.stdin.on("end", () => {
     }
   }
 
-  const allowed = process.env.GITLAW_PUSH_DEFAULT;
-  if (allowed === undefined || allowed === "1") process.exit(0);
-
   const git = (...args) => {
     try { return execFileSync("git", args, { stdio: ["ignore", "pipe", "ignore"] }).toString().trim(); }
     catch { return ""; }
   };
   const defaultRef = git("symbolic-ref", "HEAD");
   const hasBranches = git("for-each-ref", "--count=1", "refs/heads/") !== "";
+
+  // No new branches until the negotiation starts. (A first push into an
+  // empty repo makes the default branch, so it doesn't count.)
+  const createBlocked = process.env.GITLAW_CREATE_BLOCKED;
+  if (createBlocked && hasBranches) {
+    for (const line of lines) {
+      const [oldSha, , ref] = line.trim().split(" ");
+      if (/^0+$/.test(oldSha) && ref && ref.startsWith("refs/heads/") && ref !== defaultRef) {
+        process.stderr.write(
+          "\\nGit Law: you can't create " + ref.slice("refs/heads/".length) + ".\\n" + createBlocked + "\\n\\n"
+        );
+        process.exit(1);
+      }
+    }
+  }
+
+  const allowed = process.env.GITLAW_PUSH_DEFAULT;
+  if (allowed === undefined || allowed === "1") process.exit(0);
   const branch = defaultRef.startsWith("refs/heads/") ? defaultRef.slice("refs/heads/".length) : defaultRef;
 
   for (const line of lines) {

@@ -161,6 +161,16 @@ async function main() {
   git(aliceDir, "commit", "--allow-empty", "-am", "polish before sending");
   git(aliceDir, "push", "origin", "main");
 
+  // No branches until the negotiation starts, even for the owner.
+  git(aliceDir, "checkout", "-q", "-b", "early-branch");
+  assert.throws(
+    () => execFileSync("git", ["-C", aliceDir, "push", "origin", "early-branch"], { stdio: "pipe" }),
+    /negotiation hasn't started/i,
+    "no branches can be created while the contract is a draft"
+  );
+  git(aliceDir, "checkout", "-q", "main");
+  git(aliceDir, "branch", "-q", "-D", "early-branch");
+
   // --- Alice sends it: main is now the agreed contract ---
   const bobSend = await apiPostRaw(`/api/repos/${repoId}/send`, {}, bobCookie);
   assert.equal(bobSend.status, 403, "only the owner can send");

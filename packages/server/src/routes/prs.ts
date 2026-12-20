@@ -11,6 +11,7 @@ import {
   reviewAccess,
   partyOf,
   pushBlockedReason,
+  branchCreateBlockedReason,
   prAuthorId,
   usersRepo,
   type PullRequest,
@@ -176,7 +177,7 @@ prsRouter.post<PrParams>("/:prId/revision-origin", (req, res) => {
   if (!pr || pr.repo_id !== repo.id) return res.status(404).json({ error: "pull request not found" });
   const user = requireUser(req, res);
   if (!user) return;
-  const blocked = pushBlockedReason(user, repo);
+  const blocked = pushBlockedReason(user, repo) ?? branchCreateBlockedReason(repo);
   if (blocked) return res.status(403).json({ error: blocked });
   const name = typeof req.body?.branch === "string" ? req.body.branch.trim() : "";
   if (!name) return res.status(400).json({ error: "branch is required" });

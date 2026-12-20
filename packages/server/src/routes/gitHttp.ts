@@ -3,7 +3,7 @@ import { Router } from "express";
 import { spawn } from "node:child_process";
 import zlib from "node:zlib";
 import backend from "git-http-backend";
-import { branchAccess, canPushDefault, listBranches, pushBlockedReason, reposRepo, usersRepo, type User } from "@gitlaw/core";
+import { branchAccess, branchCreateBlockedReason, canPushDefault, listBranches, pushBlockedReason, reposRepo, usersRepo, type User } from "@gitlaw/core";
 import { HOOK_TOKEN } from "../hookToken.js";
 
 export const gitHttpRouter = Router();
@@ -69,6 +69,7 @@ gitHttpRouter.all("/:repoId.git/*", (req: import("express").Request<{ repoId: st
     ...(pusher
       ? {
           GITLAW_PUSH_BLOCKED: pushBlockedReason(pusher, repo) ?? "",
+          GITLAW_CREATE_BLOCKED: branchCreateBlockedReason(repo) ?? "",
           GITLAW_PUSH_DEFAULT: canPushDefault(pusher, repo) ? "1" : "0",
           GITLAW_DEFAULT_REASON: branchAccess(pusher, repo, repo.default_branch).reason ?? "",
           GITLAW_PUSHER: pusher.username,
