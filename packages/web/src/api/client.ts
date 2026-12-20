@@ -106,6 +106,8 @@ export interface PrDetail {
   diffs: FileDiff[];
   compareBranch: string;
   compareSha: string;
+  /** Which version of compareBranch the redline is against (see the PR route). */
+  compareAsOf: "now" | "branched" | "merged" | "created";
 }
 
 export interface TreeEntry {

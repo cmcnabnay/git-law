@@ -18,6 +18,7 @@ import {
   type Repo,
   branchExists,
   branchHeadSha,
+  mergeBase,
   type FileDiff,
 } from "@gitlaw/core";
 import { asyncHandler } from "../asyncHandler.js";
@@ -93,19 +94,39 @@ prsRouter.get<PrParams>(
     const pr = prRepo.get(req.params.prId);
     if (!pr || pr.repo_id !== repo.id) return res.status(404).json({ error: "pull request not found" });
 
-    // Default comparison point is the PR's base branch's *current* head,
-    // not the pr.base_sha snapshot taken once at PR-creation time — that
-    // stored sha goes stale the moment anyone pushes a new commit to the
-    // base branch afterward (e.g. another redline round on the branch this
-    // PR was opened against), which used to show a spurious "entire file
-    // added" diff until the ?compareTo dropdown was manually reselected.
-    // ?compareTo=<branch> still lets the caller preview against any other
-    // branch's current head instead; nothing here is written back to the
-    // PR row (which keeps deciding what it actually merges into).
-    const compareTo = (req.query.compareTo as string | undefined) ?? pr.base_branch ?? pr.target_branch;
-    const useLiveHead = branchExists(repo.bare_path, compareTo);
-    const baseSha = useLiveHead ? branchHeadSha(repo.bare_path, compareTo) : pr.base_sha;
-    const compareBranch = useLiveHead ? compareTo : (pr.base_branch ?? pr.target_branch);
+    // By default the redline shows what this PR itself changes: its head
+    // against the version of the base branch it was made from (the merge
+    // base, like GitHub's PR diff). Comparing with the branch's *current*
+    // head instead would count everything merged since (other PRs) as this
+    // PR undoing it. A merged PR is compared with the base branch as it
+    // stood when it was merged (the merge commit's first parent), so it
+    // keeps showing the same changes after more PRs land.
+    // ?compareTo=<branch> picks another branch to compare with directly,
+    // as it is now. Nothing here changes what the PR merges into.
+    const picked = req.query.compareTo as string | undefined;
+    const defaultBranch = pr.base_branch ?? pr.target_branch;
+    let compareBranch = picked ?? defaultBranch;
+    let baseSha = pr.base_sha;
+    let compareAsOf: "now" | "branched" | "merged" | "created" = "created";
+    if (picked && branchExists(repo.bare_path, picked)) {
+      baseSha = branchHeadSha(repo.bare_path, picked);
+      compareAsOf = "now";
+    } else {
+      compareBranch = picked && !branchExists(repo.bare_path, picked) ? defaultBranch : compareBranch;
+      const mergedSha = pr.status === "merged"
+        ? [...eventsRepo.listForPr(pr.id)].reverse().find((e) => e.type === "merged" && e.sha)?.sha
+        : undefined;
+      const baseTip = mergedSha
+        ? `${mergedSha}^1`
+        : branchExists(repo.bare_path, compareBranch)
+          ? branchHeadSha(repo.bare_path, compareBranch)
+          : null;
+      const shared = baseTip && isRealCommit(pr.head_sha) ? mergeBase(repo.bare_path, baseTip, pr.head_sha) : null;
+      if (shared) {
+        baseSha = shared;
+        compareAsOf = mergedSha ? "merged" : "branched";
+      }
+    }
 
     const diffs: FileDiff[] =
       isRealCommit(pr.head_sha) && isRealCommit(baseSha)
@@ -118,6 +139,10 @@ prsRouter.get<PrParams>(
       diffs,
       compareBranch,
       compareSha: baseSha,
+      /** Which version of compareBranch the redline is against: as it is
+       * now (picked directly), where this PR branched from it, as it was
+       * when this PR merged, or the snapshot taken when the PR opened. */
+      compareAsOf,
     });
   })
 );

@@ -32,6 +32,8 @@ export function PrDetailPage() {
   const [rejectComment, setRejectComment] = useState("");
   const [showRejectBox, setShowRejectBox] = useState(false);
   const [comment, setComment] = useState("");
+  // A branch picked to compare with as it is now; null for the default:
+  // the version of the base branch this PR was made from.
   const [compareTo, setCompareTo] = useState<string | null>(null);
   const [revisionBranch, setRevisionBranch] = useState("");
   const [createdBranch, setCreatedBranch] = useState<string | null>(null);
@@ -47,7 +49,7 @@ export function PrDetailPage() {
       .then(([r, d]) => {
         setRepo(r);
         setDetail(d);
-        setCompareTo(d.compareBranch);
+        setCompareTo(compareOverride ?? null);
       })
       .catch((e) => setError(e.message));
   }
@@ -55,8 +57,8 @@ export function PrDetailPage() {
   useEffect(load, [repoId, prId, user?.id]);
 
   function handleCompareChange(branch: string) {
-    setCompareTo(branch);
-    load(branch);
+    setCompareTo(branch || null);
+    load(branch || undefined);
   }
 
   async function handleApprove() {
@@ -198,17 +200,30 @@ export function PrDetailPage() {
       <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 20, marginBottom: 16 }}>
         <span>comparing against</span>
         <select
-          value={compareTo ?? detail.compareBranch}
+          value={compareTo ?? ""}
           onChange={(e) => handleCompareChange(e.target.value)}
           style={{ fontSize: 20, width: "auto", padding: "4px 8px" }}
         >
+          <option value="">
+            {pr.base_branch ?? pr.target_branch} {pr.status === "merged" ? "(when merged)" : "(as this PR found it)"}
+          </option>
           {(repo.branches ?? []).map((b) => (
             <option key={b.name} value={b.name}>
-              {b.name}
+              {b.name} (now)
             </option>
           ))}
         </select>
       </div>
+      <p style={{ color: "var(--muted)", fontSize: 13, marginTop: -8 }}>
+        {
+          {
+            branched: `Shows only what this pull request changes: compared with ${detail.compareBranch} as it was when the branch was made from it (${detail.compareSha.slice(0, 7)}). Changes merged into ${detail.compareBranch} since then aren't counted.`,
+            merged: `Shows what this pull request changed: compared with ${detail.compareBranch} as it was just before this was merged (${detail.compareSha.slice(0, 7)}).`,
+            created: `Compared with ${detail.compareBranch} as it was when this pull request opened (${detail.compareSha.slice(0, 7)}).`,
+            now: `Compared directly with ${detail.compareBranch} as it is now, so anything changed there since this branch was made shows up as a difference too.`,
+          }[detail.compareAsOf]
+        }
+      </p>
 
       {diffs.length === 0 && <p>No .docx/.doc changes detected in this pull request.</p>}
 

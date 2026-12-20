@@ -376,6 +376,19 @@ async function main() {
   assert.ok(mainAfter.equals(aliceCounter), "main must now byte-equal Alice's accepted counter");
   console.log("[e2e] Party A's counter-branch PR is decided by Party B, not by Party A");
 
+  // --- An old, merged PR still shows its own changes after later merges ---
+  const pr1Later = await apiGet(`/api/repos/${repoId}/prs/${pr1.id}`);
+  assert.equal(pr1Later.compareAsOf, "merged");
+  const laterChanges = pr1Later.diffs[0].redline.changes;
+  const laterAdded = laterChanges.filter((c: any) => c.added).map((c: any) => c.value).join("");
+  const laterRemoved = laterChanges.filter((c: any) => c.removed).map((c: any) => c.value).join("");
+  assert.match(laterAdded, /TWO/, "the merged PR's redline must still show its own additions");
+  assert.match(laterAdded, /deposit of \$500/);
+  assert.match(laterRemoved, /one/);
+  assert.doesNotMatch(laterAdded + laterRemoved, /60 days|45 days|terminate/, "later PRs' changes must not leak in");
+  assert.deepEqual(laterChanges, redline1.changes, "same redline as before it merged");
+  console.log("[e2e] a merged PR keeps showing its own redline after later PRs merge");
+
   // --- The hook endpoint only takes notifications from the server's own pushes ---
   const aliceId = (await apiGet("/api/auth/me", aliceCookie)).user.id;
   const spoof = await apiPostRaw(`/api/repos/${repoId}/hook-notify`, {

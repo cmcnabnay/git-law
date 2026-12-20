@@ -58,7 +58,8 @@ export function branchExists(barePath: string, branch: string): boolean {
   }
 }
 
-function mergeBase(barePath: string, a: string, b: string): string | null {
+/** The newest commit two revisions share (`git merge-base a b`), or null. */
+export function mergeBase(barePath: string, a: string, b: string): string | null {
   try {
     return execFileSync("git", ["-C", barePath, "merge-base", a, b]).toString().trim();
   } catch {
