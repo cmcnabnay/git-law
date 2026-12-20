@@ -61,12 +61,14 @@ process.stdin.on("end", () => {
  * Installs a pre-receive hook that refuses pushes that update or delete a
  * branch the pusher may not change. Git Law's HTTP route sets, for every
  * web push:
+ * - GITLAW_PUSH_BLOCKED: why the pusher can't push anything at all (not a
+ *   party to the negotiation, or party B before the contract is sent);
  * - GITLAW_LOCKED_BRANCHES: JSON list of { branch, reason } for existing
  *   branches that belong to the other side of the negotiation (see
  *   negotiation.ts), the default branch included for the other side;
  * - GITLAW_PUSH_DEFAULT "1" or "0": whether the pusher may write the
- *   default branch, which also covers a first push into an empty repo
- *   (its branch becomes the default).
+ *   default branch (party A, until the contract is sent), which also covers
+ *   a first push into an empty repo (its branch becomes the default).
  * When they're absent (a push made on the server itself) the hook allows it.
  */
 export function installPreReceiveHook(barePath: string): void {
@@ -78,6 +80,11 @@ let input = "";
 process.stdin.on("data", (d) => { input += d; });
 process.stdin.on("end", () => {
   const lines = input.trim().split("\\n").filter(Boolean);
+  const blocked = process.env.GITLAW_PUSH_BLOCKED;
+  if (blocked) {
+    process.stderr.write("\\nGit Law: you can't push to this repo.\\n" + blocked + "\\n\\n");
+    process.exit(1);
+  }
   let locked = [];
   try { locked = JSON.parse(process.env.GITLAW_LOCKED_BRANCHES || "[]"); } catch { locked = []; }
   for (const line of lines) {
@@ -108,7 +115,8 @@ process.stdin.on("end", () => {
     const ref = line.trim().split(" ")[2];
     if (ref === defaultRef || (!hasBranches && ref && ref.startsWith("refs/heads/"))) {
       process.stderr.write(
-        "\\nGit Law: only the repo's owner and collaborators can push to " + (hasBranches ? branch : "an empty repo") + ".\\n" +
+        "\\nGit Law: you can't push to " + (hasBranches ? branch : "an empty repo") + ".\\n" +
+        (process.env.GITLAW_DEFAULT_REASON || "Only party A can push to it, until the contract is sent.") + "\\n" +
         "Push your changes on a new branch instead (git push origin HEAD:my-changes)\\n" +
         "and they'll open as a pull request.\\n\\n"
       );

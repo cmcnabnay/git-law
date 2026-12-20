@@ -16,6 +16,8 @@ import {
   getStatus,
   checkoutBranch,
   syncFromRemote,
+  compareWithRemote,
+  type RemoteComparison,
   createBranch,
   listWorkingFiles,
   getChangedFiles,
@@ -70,6 +72,9 @@ function LinkedLocalPanel({ repo, user }: { repo: Repo; user: User }) {
 
   const [busy, setBusy] = useState<string | null>(null);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
+  // How the folder differs from the server; null while checking.
+  const [remoteDiff, setRemoteDiff] = useState<RemoteComparison | null>(null);
+  const [remoteCheck, setRemoteCheck] = useState<"checking" | "done" | "failed">("checking");
 
   const [showCreateBranch, setShowCreateBranch] = useState(false);
   const [newBranchName, setNewBranchName] = useState("");
@@ -107,7 +112,31 @@ function LinkedLocalPanel({ repo, user }: { repo: Repo; user: User }) {
     // made (see addAndCommitAll), using the signed-in account's name.
     setPhase("ready");
     await refreshStatus(dirHandle);
+    checkRemote(dirHandle);
   }
+
+  /** Compares the folder with the server (fetching first unless `fetch` is
+   * false), for the status line next to Sync. Never throws: an unreachable
+   * server just shows as unknown. */
+  async function checkRemote(dirHandle: FileSystemDirectoryHandle, fetch = true) {
+    setRemoteCheck("checking");
+    try {
+      setRemoteDiff(await compareWithRemote(new FsaFs(dirHandle, fsaRepo(repo, user.id)), { fetch }));
+      setRemoteCheck("done");
+    } catch {
+      setRemoteCheck("failed");
+    }
+  }
+
+  // Coming back to the tab re-checks: the other side may have pushed.
+  useEffect(() => {
+    if (phase !== "ready" || !handle) return;
+    const onFocus = () => {
+      if (document.visibilityState === "visible") checkRemote(handle);
+    };
+    document.addEventListener("visibilitychange", onFocus);
+    return () => document.removeEventListener("visibilitychange", onFocus);
+  }, [phase, handle]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function refreshStatus(dirHandle: FileSystemDirectoryHandle) {
     setError(null);
@@ -180,6 +209,7 @@ function LinkedLocalPanel({ repo, user }: { repo: Repo; user: User }) {
       const fs = new FsaFs(handle, fsaRepo(repo, user.id));
       await checkoutBranch(fs, branch);
       await refreshStatus(handle);
+      checkRemote(handle, false);
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -208,6 +238,7 @@ function LinkedLocalPanel({ repo, user }: { repo: Repo; user: User }) {
         parts.push(`${list(r.diverged)} changed both here and on the remote; switch to ${r.diverged.length === 1 ? "it" : "each"} and Sync to merge.`);
       setSyncMsg(parts.length ? parts.join(" ") : "Already up to date.");
       await refreshStatus(handle);
+      await checkRemote(handle, false);
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -226,6 +257,7 @@ function LinkedLocalPanel({ repo, user }: { repo: Repo; user: User }) {
       setNewBranchName("");
       setShowCreateBranch(false);
       await refreshStatus(handle);
+      checkRemote(handle, false);
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -238,6 +270,10 @@ function LinkedLocalPanel({ repo, user }: { repo: Repo; user: User }) {
   const lockedBranches = new Map((repo.branches ?? []).filter((b) => !b.canEdit).map((b) => [b.name, b]));
   const currentLock = status?.currentBranch ? lockedBranches.get(status.currentBranch) : undefined;
   const deleted = changes.filter((c) => c.change === "deleted");
+  // What Sync would bring in: commits behind, plus branches new on the server.
+  const toPull = remoteDiff
+    ? remoteDiff.differing.reduce((n, d) => n + d.behind, 0) + remoteDiff.newOnServer.length
+    : 0;
 
   if (!SUPPORTED) {
     return (
@@ -329,8 +365,13 @@ function LinkedLocalPanel({ repo, user }: { repo: Repo; user: User }) {
           )}
         </div>
         <div style={{ display: "flex", gap: 8 }}>
-          <button onClick={handleSync} disabled={busy !== null}>
-            {busy === "sync" ? "Syncing…" : "Sync"}
+          <button
+            onClick={handleSync}
+            disabled={busy !== null}
+            className={toPull ? "primary" : ""}
+            title={toPull ? "The server has changes you don't have yet." : undefined}
+          >
+            {busy === "sync" ? "Syncing…" : toPull ? `Sync ↓${toPull}` : "Sync"}
           </button>
           <button onClick={() => setShowCreateBranch((v) => !v)} disabled={busy !== null}>
             Create branch
@@ -368,8 +409,14 @@ function LinkedLocalPanel({ repo, user }: { repo: Repo; user: User }) {
         </form>
       )}
 
+      <SyncStatus check={remoteCheck} diff={remoteDiff} current={status.currentBranch} />
       {error && <p style={{ color: "var(--danger)" }}>{error}</p>}
       {syncMsg && <p style={{ color: "var(--muted)", fontSize: 13 }}>{syncMsg}</p>}
+      {repo.pushBlockedReason && (
+        <div className="locked-note">
+          <strong>You can't push here.</strong> {repo.pushBlockedReason}
+        </div>
+      )}
 
       <div className="card">
         <h3 style={{ marginTop: 0 }}>
@@ -417,6 +464,75 @@ function LinkedLocalPanel({ repo, user }: { repo: Repo; user: User }) {
           </p>
         )}
       </div>
+    </div>
+  );
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** One line under the toolbar saying how the folder differs from the
+ * server, so it's clear when Sync (or Push) has something to do. */
+function SyncStatus({
+  check,
+  diff,
+  current,
+}: {
+  check: "checking" | "done" | "failed";
+  diff: RemoteComparison | null;
+  current: string | null;
+}) {
+  if (check === "checking") return <p className="sync-status">Checking the server for changes…</p>;
+  if (check === "failed" || !diff) {
+    return <p className="sync-status">Couldn't reach the server to compare. Sync to try again.</p>;
+  }
+  const items: React.ReactNode[] = [];
+  // The current branch first: it's the one being worked on.
+  const differing = [...diff.differing].sort((a, b) => (a.name === current ? -1 : b.name === current ? 1 : 0));
+  for (const d of differing) {
+    const name = <span className="mono">{d.name}</span>;
+    if (d.behind && d.ahead) {
+      items.push(
+        <>
+          {name} has changed on both sides: {plural(d.behind, "commit")} on the server, {plural(d.ahead, "commit")} here
+        </>
+      );
+    } else if (d.behind) {
+      items.push(
+        <>
+          {name} is {plural(d.behind, "commit")} behind the server
+        </>
+      );
+    } else {
+      items.push(
+        <>
+          {name} has {plural(d.ahead, "commit")} not pushed
+        </>
+      );
+    }
+  }
+  if (diff.newOnServer.length) {
+    items.push(
+      <>
+        new on the server: <span className="mono">{diff.newOnServer.join(", ")}</span>
+      </>
+    );
+  }
+  if (diff.notOnServer.length) {
+    items.push(
+      <>
+        not on the server: <span className="mono">{diff.notOnServer.join(", ")}</span> (never pushed, or deleted there)
+      </>
+    );
+  }
+  if (!items.length) return <p className="sync-status in-sync">✓ Your folder matches the server.</p>;
+  return (
+    <div className="sync-status differs">
+      <strong>Your folder differs from the server:</strong>
+      <ul>
+        {items.map((item, i) => (
+          <li key={i}>{item}</li>
+        ))}
+      </ul>
     </div>
   );
 }

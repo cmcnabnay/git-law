@@ -28,6 +28,7 @@ export function RepoListPage() {
 
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState("");
+  const [otherParty, setOtherParty] = useState("");
   const [creating, setCreating] = useState(false);
   const [justCreated, setJustCreated] = useState<Repo | null>(null);
 
@@ -49,9 +50,11 @@ export function RepoListPage() {
     setCreating(true);
     setError(null);
     try {
-      const repo = await api.createRepo(name.trim());
+      const names = otherParty.split(/[\s,]+/).filter(Boolean);
+      const repo = await api.createRepo(name.trim(), names);
       setJustCreated(repo);
       setName("");
+      setOtherParty("");
       setShowCreate(false);
       load();
     } catch (e: any) {
@@ -61,7 +64,8 @@ export function RepoListPage() {
     }
   }
 
-  const myRepos = repos.filter((r) => r.isOwner);
+  // Repos the account owns or is a party to.
+  const myRepos = repos.filter((r) => r.isOwner || r.myParty);
 
   return (
     <div>
@@ -110,6 +114,17 @@ git push -u origin master`}
                 <label>Name</label>
                 <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. nda-with-acme" autoFocus />
               </div>
+              <div style={{ marginBottom: 10 }}>
+                <label>Other party (optional)</label>
+                <input
+                  value={otherParty}
+                  onChange={(e) => setOtherParty(e.target.value)}
+                  placeholder="Their Git Law username(s), separated by commas"
+                />
+                <div style={{ color: "var(--muted)", fontSize: 12, marginTop: 4 }}>
+                  They become party B. You can push the contract to it until you send it to them from the Parties tab.
+                </div>
+              </div>
               <button className="primary" disabled={creating || !name.trim()}>
                 {creating ? "Creating..." : "Create repo"}
               </button>
@@ -118,7 +133,7 @@ git push -u origin master`}
 
           <div className="card">
             {loading && <p>Loading...</p>}
-            {!loading && myRepos.length === 0 && <p>You don't own any repos yet.</p>}
+            {!loading && myRepos.length === 0 && <p>You don't own or take part in any repos yet.</p>}
             {myRepos.map((r) => (
               <RepoRow key={r.id} repo={r} />
             ))}

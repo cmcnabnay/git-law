@@ -9,6 +9,8 @@ import {
   branchOriginsRepo,
   computePrDiff,
   reviewAccess,
+  partyOf,
+  pushBlockedReason,
   prAuthorId,
   usersRepo,
   type PullRequest,
@@ -31,6 +33,18 @@ interface PrParams extends RepoParams {
 
 /** The signed-in account, if it may accept or reject `pr`: the side that
  * didn't write it (see negotiation.ts). Sends 401/403 otherwise. */
+/** A party to the negotiation (see negotiation.ts): nobody else may take
+ * part, though anyone may read. */
+function requireParty(req: import("express").Request<any>, res: import("express").Response, repo: Repo) {
+  const user = requireUser(req, res);
+  if (!user) return null;
+  if (!partyOf(repo, user.id)) {
+    res.status(403).json({ error: "Only the parties to this negotiation can do that." });
+    return null;
+  }
+  return user;
+}
+
 function requireReviewer(req: import("express").Request<any>, res: import("express").Response, repo: Repo, pr: PullRequest) {
   const user = requireUser(req, res);
   if (!user) return null;
@@ -160,7 +174,10 @@ prsRouter.post<PrParams>("/:prId/revision-origin", (req, res) => {
   if (!repo) return res.status(404).json({ error: "repo not found" });
   const pr = prRepo.get(req.params.prId);
   if (!pr || pr.repo_id !== repo.id) return res.status(404).json({ error: "pull request not found" });
-  if (!requireUser(req, res)) return;
+  const user = requireUser(req, res);
+  if (!user) return;
+  const blocked = pushBlockedReason(user, repo);
+  if (blocked) return res.status(403).json({ error: blocked });
   const name = typeof req.body?.branch === "string" ? req.body.branch.trim() : "";
   if (!name) return res.status(400).json({ error: "branch is required" });
   // An existing branch's history is already settled.
@@ -176,7 +193,7 @@ prsRouter.post<PrParams>("/:prId/comments", (req, res) => {
   if (!repo) return res.status(404).json({ error: "repo not found" });
   const pr = prRepo.get(req.params.prId);
   if (!pr || pr.repo_id !== repo.id) return res.status(404).json({ error: "pull request not found" });
-  const user = requireUser(req, res);
+  const user = requireParty(req, res, repo);
   if (!user) return;
   if (!req.body?.comment) return res.status(400).json({ error: "comment is required" });
 

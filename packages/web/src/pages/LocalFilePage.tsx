@@ -186,7 +186,9 @@ export function LocalFilePage() {
   const serverBranch = repo?.branches?.find((b) => b.name === branch);
   const lockedReason = serverBranch && !serverBranch.canEdit ? serverBranch.lockedReason ?? "This branch isn't yours to change." : null;
 
-  const pushBlockedReason = !user ? "Sign in to push: pushing needs a Git Law account." : lockedReason;
+  const pushBlockedReason = !user
+    ? "Sign in to push: pushing needs a Git Law account."
+    : repo?.pushBlockedReason ?? lockedReason;
 
   /** The text Edit opens with: the PR's redline for this file (when the
    * branch revises a PR), or else the default branch's version, with what

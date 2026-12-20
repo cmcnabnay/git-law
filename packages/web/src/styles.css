@@ -731,3 +731,38 @@ input, textarea {
   padding: 10px 12px;
   margin-bottom: 12px;
 }
+
+/* Parties tab: the negotiation's state. */
+.negotiation-status { border-left: 3px solid var(--muted); }
+.negotiation-status.sent { border-left-color: var(--success); }
+.send-confirm {
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+}
+.status-pill {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  margin-left: auto;
+  align-self: center;
+}
+.status-pill.sent { color: var(--success); border-color: var(--success); }
+
+/* Local tab: how the folder compares with the server. */
+.sync-status { font-size: 13px; color: var(--muted); margin: 0 0 12px; }
+.sync-status.in-sync { color: var(--success); }
+.sync-status.differs {
+  color: inherit;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent, #2563eb);
+  border-radius: 6px;
+  padding: 8px 12px;
+}
+.sync-status ul { margin: 4px 0 0; padding-left: 18px; }

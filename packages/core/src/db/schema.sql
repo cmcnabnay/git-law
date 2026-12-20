@@ -6,6 +6,10 @@ CREATE TABLE IF NOT EXISTS repos (
   -- NULL for repos created before accounts existed, until assigned with
   -- `gitlaw repo set-owner`. Nobody can change settings on an unowned repo.
   owner_id       TEXT REFERENCES users(id) ON DELETE SET NULL,
+  -- When the owner sent the contract to the other party, starting the
+  -- negotiation. NULL while it's a draft: until then the owner's side can
+  -- push to the default branch; after, it only changes by accepted PRs.
+  sent_at        TEXT,
   created_at     TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -29,11 +33,15 @@ CREATE TABLE IF NOT EXISTS sessions (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
--- People the owner has added to a repo. Like the owner they can push to
--- the default branch and approve pull requests; settings stay owner-only.
+-- The parties to a repo's negotiation, besides its owner (see
+-- negotiation.ts). Party A is the owner's side: people the owner adds.
+-- Party B is the other side: the owner designates its leads, and a lead
+-- adds the rest of their team (role 'member'). Nobody else can push.
 CREATE TABLE IF NOT EXISTS repo_collaborators (
   repo_id    TEXT NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
   user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  party      TEXT NOT NULL DEFAULT 'A' CHECK (party IN ('A', 'B')),
+  role       TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('lead', 'member')),
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (repo_id, user_id)
 );

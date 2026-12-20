@@ -92,6 +92,7 @@ async function main() {
 
   gitlaw("user", "create", "alice", "--password", "alice-password");
   gitlaw("user", "create", "bob", "--password", "bob-password");
+  gitlaw("user", "create", "carol", "--password", "carol-password");
   const createOut = gitlaw("repo", "create", "nda", "--owner", "alice");
   const repoIdMatch = createOut.match(/id: (\w+)/);
   assert.ok(repoIdMatch, "expected repo id in create output");
@@ -131,11 +132,64 @@ async function main() {
   assert.equal(prs.length, 0, "pushing to main must not create a PR");
   console.log("[e2e] initial push to main created no PR (expected)");
 
-  // --- Party 2 (Bob): branch, edit, push ---
+  // --- Alice names Bob as the other party (party B), still a draft ---
+  const aliceCookie = await signIn("alice", "alice-password");
+  const bobCookie = await signIn("bob", "bob-password");
+  const withB = await apiPost(`/api/repos/${repoId}/parties/B`, { username: "bob" }, aliceCookie);
+  assert.deepEqual(withB.parties.B.map((p: any) => [p.username, p.role]), [["bob", "lead"]]);
+  assert.equal(withB.sent_at, null);
+
   git(HOME, "clone", withLogin("bob", "bob-password"), bobDir);
   git(bobDir, "config", "user.email", "bob@example.com");
   git(bobDir, "config", "user.name", "Bob");
   git(bobDir, "checkout", "-b", "party2-edits");
+  await genFixture(path.join(bobDir, "contract.docx"), ["Bob jumps the gun."]);
+  git(bobDir, "add", "contract.docx");
+  git(bobDir, "commit", "-m", "too early");
+  assert.throws(
+    () => execFileSync("git", ["-C", bobDir, "push", "origin", "party2-edits"], { stdio: "pipe" }),
+    /hasn't sent this contract yet/i,
+    "party B can't push before the contract is sent"
+  );
+  git(bobDir, "reset", "--hard", "origin/main");
+
+  // A draft: Alice can still revise main directly.
+  await genFixture(path.join(aliceDir, "contract.docx"), [
+    "This agreement is between Party A and Party B.",
+    "The term of this agreement is one year.",
+  ]);
+  git(aliceDir, "commit", "--allow-empty", "-am", "polish before sending");
+  git(aliceDir, "push", "origin", "main");
+
+  // --- Alice sends it: main is now the agreed contract ---
+  const bobSend = await apiPostRaw(`/api/repos/${repoId}/send`, {}, bobCookie);
+  assert.equal(bobSend.status, 403, "only the owner can send");
+  const sent = await apiPost(`/api/repos/${repoId}/send`, {}, aliceCookie);
+  assert.ok(sent.sent_at, "send must record when it was sent");
+  assert.equal(sent.canPush, false, "after sending, the owner can't push to main");
+  git(aliceDir, "commit", "--allow-empty", "-m", "sneak a change in");
+  assert.throws(
+    () => execFileSync("git", ["-C", aliceDir, "push", "origin", "main"], { stdio: "pipe" }),
+    /agreed contract/i,
+    "after sending, nobody can push to main"
+  );
+  git(aliceDir, "reset", "--hard", "origin/main");
+  console.log("[e2e] draft -> send: party B waits until sent; then main is closed to direct pushes");
+
+  // Carol isn't a party: she can read, but not push anything.
+  const carolDir = path.join(HOME, "workdir-carol");
+  git(HOME, "clone", withLogin("carol", "carol-password"), carolDir);
+  git(carolDir, "checkout", "-b", "carol-idea");
+  git(carolDir, "-c", "user.name=Carol", "-c", "user.email=c@example.com", "commit", "--allow-empty", "-m", "hi");
+  assert.throws(
+    () => execFileSync("git", ["-C", carolDir, "push", "origin", "carol-idea"], { stdio: "pipe" }),
+    /aren't a party/i,
+    "a non-party can't push a branch"
+  );
+  console.log("[e2e] a non-party can read but not push");
+
+  // --- Party B (Bob): branch, edit, push ---
+  git(bobDir, "pull", "-q", "origin", "main");
   await genFixture(path.join(bobDir, "contract.docx"), [
     "This agreement is between Party A and Party B.",
     "The term of this agreement is TWO years.",
@@ -150,11 +204,11 @@ async function main() {
   const mainBefore = git(barePath, "rev-parse", "main").trim();
   assert.throws(
     () => execFileSync("git", ["-C", bobDir, "push", "origin", "party2-edits:main"], { stdio: "pipe" }),
-    /only the repo's owner and collaborators/i,
-    "a non-collaborator's push to main must be refused"
+    /agreed contract/i,
+    "party B's push to main must be refused"
   );
   assert.equal(git(barePath, "rev-parse", "main").trim(), mainBefore, "main must be unchanged");
-  console.log("[e2e] push to main refused for a non-collaborator; branch push allowed");
+  console.log("[e2e] push to main refused for party B; branch push allowed");
 
   const pr1 = await waitForOpenPr(repoId, "party2-edits");
   console.log(`[e2e] PR auto-created for party2-edits: ${pr1.id}`);
@@ -175,12 +229,15 @@ async function main() {
   assert.equal(anonRepo.owner.username, "alice");
   const anonApprove = await apiPostRaw(`/api/repos/${repoId}/prs/${pr1.id}/approve`, {});
   assert.equal(anonApprove.status, 401, "signed-out approve must be refused");
-  const bobCookie = await signIn("bob", "bob-password");
   const bobApprove = await apiPostRaw(`/api/repos/${repoId}/prs/${pr1.id}/approve`, {}, bobCookie);
-  assert.equal(bobApprove.status, 403, "a non-owner's approve must be refused");
-  const aliceCookie = await signIn("alice", "alice-password");
+  assert.equal(bobApprove.status, 403, "the author's own approve must be refused");
+  const carolCookie = await signIn("carol", "carol-password");
+  const carolApprove = await apiPostRaw(`/api/repos/${repoId}/prs/${pr1.id}/approve`, {}, carolCookie);
+  assert.equal(carolApprove.status, 403, "a non-party's approve must be refused");
+  const carolComment = await apiPostRaw(`/api/repos/${repoId}/prs/${pr1.id}/comments`, { comment: "hi" }, carolCookie);
+  assert.equal(carolComment.status, 403, "a non-party can't comment");
   assert.equal((await apiGet(`/api/repos/${repoId}`, aliceCookie)).isOwner, true);
-  console.log("[e2e] only the owner can approve; anyone can view");
+  console.log("[e2e] only party A can approve party B's PR; anyone can view");
 
   // --- Approve: merge should take Bob's content via -X theirs ---
   const approved = await apiPost(`/api/repos/${repoId}/prs/${pr1.id}/approve`, {}, aliceCookie);

@@ -6,16 +6,26 @@ export interface Repo {
   owner: { username: string; display_name: string } | null;
   /** True when the signed-in account owns this repo. */
   isOwner: boolean;
-  /** Owner or collaborator: may push to the default branch and approve PRs. */
+  /** When the owner sent the contract to party B; null while a draft. */
+  sent_at: string | null;
+  /** The signed-in account's party, or null when it isn't a party. */
+  myParty: Party | null;
+  parties: { A: PartyPerson[]; B: PartyPerson[] };
+  /** May push to the default branch: party A, until the contract is sent. */
   canPush: boolean;
+  /** Why the signed-in account can't push anything here, if it can't. */
+  pushBlockedReason: string | null;
   openPrCount?: number;
   branches?: BranchInfo[];
   cloneUrl: string;
 }
 
-export interface Collaborator {
+export type Party = "A" | "B";
+
+export interface PartyPerson {
   username: string;
   display_name: string;
+  role: "lead" | "member";
 }
 
 export interface User {
@@ -124,12 +134,14 @@ export const api = {
     request<{ user: User }>("/auth/signup", { method: "POST", body: JSON.stringify(input) }),
   logout: () => request<{ ok: true }>("/auth/logout", { method: "POST" }),
   listRepos: () => request<Repo[]>("/repos"),
-  listCollaborators: (repoId: string) => request<Collaborator[]>(`/repos/${repoId}/collaborators`),
-  addCollaborator: (repoId: string, username: string) =>
-    request<Collaborator>(`/repos/${repoId}/collaborators`, { method: "POST", body: JSON.stringify({ username }) }),
-  removeCollaborator: (repoId: string, username: string) =>
-    request<{ ok: true }>(`/repos/${repoId}/collaborators/${encodeURIComponent(username)}`, { method: "DELETE" }),
-  createRepo: (name: string) => request<Repo>("/repos", { method: "POST", body: JSON.stringify({ name }) }),
+  addPartyMember: (repoId: string, party: Party, username: string) =>
+    request<Repo>(`/repos/${repoId}/parties/${party}`, { method: "POST", body: JSON.stringify({ username }) }),
+  removePartyMember: (repoId: string, party: Party, username: string) =>
+    request<Repo>(`/repos/${repoId}/parties/${party}/${encodeURIComponent(username)}`, { method: "DELETE" }),
+  /** Sends the contract to party B, starting the negotiation. Can't be undone. */
+  sendToOtherParty: (repoId: string) => request<Repo>(`/repos/${repoId}/send`, { method: "POST" }),
+  createRepo: (name: string, otherParty: string[] = []) =>
+    request<Repo>("/repos", { method: "POST", body: JSON.stringify({ name, otherParty }) }),
   getRepo: (repoId: string) => request<Repo>(`/repos/${repoId}`),
   deleteRepo: (repoId: string) => request<{ ok: true; deleted: { id: string; name: string } }>(`/repos/${repoId}`, { method: "DELETE" }),
   getTree: (repoId: string, ref: string) =>

@@ -13,8 +13,13 @@ export interface Repo {
   bare_path: string;
   default_branch: string;
   owner_id: string | null;
+  /** When the contract was sent to the other party; null while a draft. */
+  sent_at: string | null;
   created_at: string;
 }
+
+export type Party = "A" | "B";
+export type PartyRole = "lead" | "member";
 
 export interface User {
   id: string;
@@ -94,6 +99,9 @@ export const reposRepo = {
       .prepare(`SELECT * FROM repos WHERE owner_id = ? ORDER BY created_at DESC`)
       .all(ownerId) as Repo[];
   },
+  markSent(id: string): void {
+    getDb().prepare(`UPDATE repos SET sent_at = datetime('now') WHERE id = ? AND sent_at IS NULL`).run(id);
+  },
   setOwner(id: string, ownerId: string | null): void {
     getDb().prepare(`UPDATE repos SET owner_id = ? WHERE id = ?`).run(ownerId, id);
   },
@@ -107,35 +115,38 @@ export const reposRepo = {
   },
 };
 
+export type PartyMember = User & { party: Party; role: PartyRole };
+
+/** A repo's parties besides its owner (see negotiation.ts). */
 export const collaboratorsRepo = {
-  list(repoId: string): User[] {
+  list(repoId: string, party?: Party): PartyMember[] {
     return getDb()
       .prepare(
-        `SELECT u.* FROM repo_collaborators c JOIN users u ON u.id = c.user_id
-         WHERE c.repo_id = ? ORDER BY c.created_at ASC`
+        `SELECT u.*, c.party, c.role FROM repo_collaborators c JOIN users u ON u.id = c.user_id
+         WHERE c.repo_id = ? AND (? IS NULL OR c.party = ?) ORDER BY c.created_at ASC`
       )
-      .all(repoId) as User[];
+      .all(repoId, party ?? null, party ?? null) as PartyMember[];
   },
-  add(repoId: string, userId: string): void {
+  add(repoId: string, userId: string, party: Party = "A", role: PartyRole = "member"): void {
     getDb()
-      .prepare(`INSERT OR IGNORE INTO repo_collaborators (repo_id, user_id) VALUES (?, ?)`)
-      .run(repoId, userId);
+      .prepare(`INSERT OR IGNORE INTO repo_collaborators (repo_id, user_id, party, role) VALUES (?, ?, ?, ?)`)
+      .run(repoId, userId, party, role);
   },
   remove(repoId: string, userId: string): void {
     getDb().prepare(`DELETE FROM repo_collaborators WHERE repo_id = ? AND user_id = ?`).run(repoId, userId);
   },
-  isCollaborator(repoId: string, userId: string): boolean {
-    return !!getDb()
-      .prepare(`SELECT 1 FROM repo_collaborators WHERE repo_id = ? AND user_id = ?`)
-      .get(repoId, userId);
+  get(repoId: string, userId: string): { party: Party; role: PartyRole } | undefined {
+    return getDb()
+      .prepare(`SELECT party, role FROM repo_collaborators WHERE repo_id = ? AND user_id = ?`)
+      .get(repoId, userId) as { party: Party; role: PartyRole } | undefined;
+  },
+  /** Repos the account is a party to, besides those it owns. */
+  repoIdsFor(userId: string): string[] {
+    return (
+      getDb().prepare(`SELECT repo_id FROM repo_collaborators WHERE user_id = ?`).all(userId) as { repo_id: string }[]
+    ).map((r) => r.repo_id);
   },
 };
-
-/** Owner or collaborator: may push to the default branch and approve PRs. */
-export function canWriteDefaultBranch(user: User | undefined, repo: Repo): boolean {
-  if (!user) return false;
-  return repo.owner_id === user.id || collaboratorsRepo.isCollaborator(repo.id, user.id);
-}
 
 export const USERNAME_PATTERN = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$/;
 export const MIN_PASSWORD_LENGTH = 8;

@@ -297,6 +297,57 @@ export async function remoteBranchNames(fs: FsaFs): Promise<string[]> {
   return names.filter((n) => n !== "HEAD");
 }
 
+export interface BranchDifference {
+  name: string;
+  /** Commits here the server doesn't have on this branch (Push sends them). */
+  ahead: number;
+  /** Commits on the server's branch that aren't here (Sync pulls them). */
+  behind: number;
+}
+
+export interface RemoteComparison {
+  /** Branches on both sides that point at different commits. */
+  differing: BranchDifference[];
+  /** Branches on the server you don't have locally yet. */
+  newOnServer: string[];
+  /** Local branches the server doesn't have: never pushed, or deleted there. */
+  notOnServer: string[];
+}
+
+/** Commits reachable from `from` but not from `exclude` (`git rev-list
+ * --count exclude..from`), looking back at most `limit` commits. */
+async function countMissing(fs: FsaFs, from: string, exclude: string, limit = 500): Promise<number> {
+  const seen = new Set((await git.log({ fs, dir: DIR, ref: exclude, depth: limit })).map((c) => c.oid));
+  return (await git.log({ fs, dir: DIR, ref: from, depth: limit })).filter((c) => !seen.has(c.oid)).length;
+}
+
+/**
+ * How the local folder differs from the server, branch by branch, like
+ * `git fetch` then `git status` for every branch. Fetches first unless
+ * `fetch` is false (e.g. just after a Sync, which already fetched).
+ */
+export async function compareWithRemote(fs: FsaFs, { fetch = true } = {}): Promise<RemoteComparison> {
+  if (fetch) await fetchOrigin(fs);
+  const local = await git.listBranches({ fs, dir: DIR });
+  const remote = await remoteBranchNames(fs);
+  const result: RemoteComparison = {
+    differing: [],
+    newOnServer: remote.filter((n) => !local.includes(n)),
+    notOnServer: local.filter((n) => !remote.includes(n)),
+  };
+  for (const name of local.filter((n) => remote.includes(n))) {
+    const mine = await git.resolveRef({ fs, dir: DIR, ref: `refs/heads/${name}` });
+    const theirs = await git.resolveRef({ fs, dir: DIR, ref: `refs/remotes/origin/${name}` });
+    if (mine === theirs) continue;
+    result.differing.push({
+      name,
+      ahead: await countMissing(fs, mine, theirs),
+      behind: await countMissing(fs, theirs, mine),
+    });
+  }
+  return result;
+}
+
 export interface SyncResult {
   /** New local branches made for remote branches you didn't have. */
   created: string[];

@@ -3,7 +3,7 @@ import { Router } from "express";
 import { spawn } from "node:child_process";
 import zlib from "node:zlib";
 import backend from "git-http-backend";
-import { branchAccess, canWriteDefaultBranch, listBranches, reposRepo, usersRepo, type User } from "@gitlaw/core";
+import { branchAccess, canPushDefault, listBranches, pushBlockedReason, reposRepo, usersRepo, type User } from "@gitlaw/core";
 import { HOOK_TOKEN } from "../hookToken.js";
 
 export const gitHttpRouter = Router();
@@ -26,9 +26,9 @@ export const gitHttpRouter = Router();
  *
  * Cloning and fetching are open to anyone. Pushing needs a Git Law
  * account: the browser's session cookie (the Local tab), or the username
- * and password git asks for on the command line (HTTP Basic auth). Pushes
- * to the default branch are further limited to the owner and collaborators
- * by the repo's pre-receive hook, told who may via GITLAW_PUSH_DEFAULT.
+ * and password git asks for on the command line (HTTP Basic auth). What
+ * that account may change (see negotiation.ts) is enforced by the repo's
+ * pre-receive hook, told through the GITLAW_* variables below.
  */
 function basicAuthUser(header: string | undefined): User | undefined {
   if (!header?.startsWith("Basic ")) return undefined;
@@ -68,7 +68,9 @@ gitHttpRouter.all("/:repoId.git/*", (req: import("express").Request<{ repoId: st
     ...process.env,
     ...(pusher
       ? {
-          GITLAW_PUSH_DEFAULT: canWriteDefaultBranch(pusher, repo) ? "1" : "0",
+          GITLAW_PUSH_BLOCKED: pushBlockedReason(pusher, repo) ?? "",
+          GITLAW_PUSH_DEFAULT: canPushDefault(pusher, repo) ? "1" : "0",
+          GITLAW_DEFAULT_REASON: branchAccess(pusher, repo, repo.default_branch).reason ?? "",
           GITLAW_PUSHER: pusher.username,
           GITLAW_PUSHER_ID: pusher.id,
           GITLAW_LOCKED_BRANCHES: JSON.stringify(locked),

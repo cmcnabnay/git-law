@@ -20,6 +20,22 @@ function migrate(database: Database.Database): void {
   if (!repoColumns.some((c) => c.name === "owner_id")) {
     database.exec(`ALTER TABLE repos ADD COLUMN owner_id TEXT REFERENCES users(id) ON DELETE SET NULL`);
   }
+  if (!repoColumns.some((c) => c.name === "sent_at")) {
+    database.exec(`ALTER TABLE repos ADD COLUMN sent_at TEXT`);
+  }
+
+  // Existing collaborators were all on the owner's side: party A.
+  const collabColumns = database.prepare(`PRAGMA table_info(repo_collaborators)`).all() as { name: string }[];
+  if (!collabColumns.some((c) => c.name === "party")) {
+    database.exec(
+      `ALTER TABLE repo_collaborators ADD COLUMN party TEXT NOT NULL DEFAULT 'A' CHECK (party IN ('A', 'B'))`
+    );
+  }
+  if (!collabColumns.some((c) => c.name === "role")) {
+    database.exec(
+      `ALTER TABLE repo_collaborators ADD COLUMN role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('lead', 'member'))`
+    );
+  }
 
   const prColumns = database.prepare(`PRAGMA table_info(pull_requests)`).all() as { name: string }[];
   if (!prColumns.some((c) => c.name === "base_branch")) {

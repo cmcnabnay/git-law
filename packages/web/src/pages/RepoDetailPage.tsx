@@ -5,12 +5,12 @@ import { useSetRepoHeaderName } from "../context/repoHeader.js";
 import { useAuth } from "../context/auth.js";
 import { formatBytes, timeAgo } from "../format.js";
 import { LocalPanel } from "../components/LocalPanel.js";
-import { CollaboratorsCard } from "../components/CollaboratorsCard.js";
+import { PartiesPanel } from "../components/PartiesPanel.js";
 import { FsaFs, fsaRepo } from "../local/fsaFs.js";
 import { saveDirHandle } from "../local/handleStore.js";
 import { cloneRepo, syncFromRemote } from "../local/localGit.js";
 
-type Tab = "local" | "remote" | "prs" | "settings";
+type Tab = "local" | "remote" | "prs" | "parties" | "settings";
 
 const FSA_SUPPORTED = typeof window !== "undefined" && "showDirectoryPicker" in window;
 
@@ -180,7 +180,7 @@ export function RepoDetailPage() {
   // reload, lands on the same tab.
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get("tab");
-  const tab: Tab = tabParam === "local" || tabParam === "prs" || tabParam === "settings" ? tabParam : "remote";
+  const tab: Tab = tabParam === "local" || tabParam === "prs" || tabParam === "parties" || tabParam === "settings" ? tabParam : "remote";
   const setTab = (t: Tab) => setSearchParams(t === "remote" ? {} : { tab: t }, { replace: true });
   const [showClone, setShowClone] = useState(false);
 
@@ -248,12 +248,27 @@ export function RepoDetailPage() {
         <button className={tab === "prs" ? "active" : ""} onClick={() => setTab("prs")}>
           Pull requests{prs.length > 0 ? ` (${prs.length})` : ""}
         </button>
+        <button className={tab === "parties" ? "active" : ""} onClick={() => setTab("parties")}>
+          Parties
+        </button>
         {repo.isOwner && (
           <button className={tab === "settings" ? "active" : ""} onClick={() => setTab("settings")}>
             Settings
           </button>
         )}
+        <span
+          className={`status-pill${repo.sent_at ? " sent" : ""}`}
+          title={
+            repo.sent_at
+              ? `${repo.default_branch} only changes through accepted pull requests.`
+              : `Party A can still push to ${repo.default_branch}.`
+          }
+        >
+          {repo.sent_at ? "Negotiating" : "Draft"}
+        </span>
       </div>
+
+      {tab === "parties" && <PartiesPanel repo={repo} onChange={(r) => setRepo((old) => ({ ...old, ...r }))} />}
 
       {tab === "local" && <LocalPanel repo={repo} />}
 
@@ -354,8 +369,6 @@ export function RepoDetailPage() {
             <h3 style={{ marginTop: 0 }}>Owner</h3>
             <input readOnly value={repo.owner ? `${repo.owner.display_name} (${repo.owner.username})` : ""} />
           </div>
-
-          <CollaboratorsCard repo={repo} />
 
           <div className="card danger-zone">
             <h3 style={{ marginTop: 0, color: "var(--danger)" }}>Danger zone</h3>

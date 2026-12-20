@@ -5,7 +5,12 @@ import {
   reposRepo,
   usersRepo,
   collaboratorsRepo,
-  canWriteDefaultBranch,
+  canPushDefault,
+  canManageParty,
+  partyMembers,
+  partyOf,
+  pushBlockedReason,
+  listBranches as listRepoBranches,
   branchAccess,
   prRepo,
   branchOriginsRepo,
@@ -16,7 +21,9 @@ import {
   loadConfig,
   repoCloneUrl,
   ensureDefaultBranch,
+  type Party,
   type Repo,
+  type User,
 } from "@gitlaw/core";
 import path from "node:path";
 import type { Request } from "express";
@@ -77,17 +84,47 @@ function branchesFor(req: Request, repo: Repo) {
   });
 }
 
+const person = (u: { username: string; display_name: string; role?: string }) => ({
+  username: u.username,
+  display_name: u.display_name,
+  ...(u.role ? { role: u.role } : {}),
+});
+
 function publicRepo(req: Request, repo: Repo) {
   const { bare_path: _barePath, ...rest } = repo;
   const owner = repo.owner_id ? usersRepo.get(repo.owner_id) : undefined;
+  const members = partyMembers(repo);
   return {
     ...rest,
     owner: owner ? { username: owner.username, display_name: owner.display_name } : null,
     isOwner: isOwner(req.user, repo),
-    /** Owner or collaborator: may push to the default branch and approve PRs. */
-    canPush: canWriteDefaultBranch(req.user, repo),
+    /** The signed-in account's party ("A", "B"), or null if not a party. */
+    myParty: partyOf(repo, req.user?.id),
+    parties: { A: members.A.map(person), B: members.B.map(person) },
+    /** May push to the default branch: party A, until the contract is sent. */
+    canPush: canPushDefault(req.user, repo),
+    /** Why the signed-in account can't push anything here, if it can't. */
+    pushBlockedReason: pushBlockedReason(req.user, repo),
     cloneUrl: repoCloneUrl(loadConfig(), repo.id),
   };
+}
+
+/** Looks up accounts by username; the error names any that don't exist. */
+function findUsers(usernames: unknown): { users: User[]; error?: string } {
+  const names = (Array.isArray(usernames) ? usernames : [])
+    .filter((n): n is string => typeof n === "string")
+    .map((n) => n.trim())
+    .filter(Boolean);
+  const users: User[] = [];
+  const missing: string[] = [];
+  for (const n of names) {
+    const u = usersRepo.findByUsername(n);
+    if (u) users.push(u);
+    else missing.push(n);
+  }
+  return missing.length
+    ? { users, error: `No Git Law account named ${missing.map((m) => `"${m}"`).join(", ")}.` }
+    : { users };
 }
 
 reposRouter.post("/", (req, res) => {
@@ -97,7 +134,15 @@ reposRouter.post("/", (req, res) => {
   if (!name || typeof name !== "string" || !name.trim()) {
     return res.status(400).json({ error: "name is required" });
   }
+  // The other party (party B's leads) can be named up front; checked
+  // before anything is made, so a typo doesn't leave a half-set-up repo.
+  const { users: otherParty, error } = findUsers(req.body?.otherParty);
+  if (error) return res.status(404).json({ error });
+  if (otherParty.some((u) => u.id === user.id)) {
+    return res.status(400).json({ error: "You can't be the other party to your own contract." });
+  }
   const repo = createRepo({ name: name.trim(), ownerId: user.id });
+  for (const u of otherParty) collaboratorsRepo.add(repo.id, u.id, "B", "lead");
   res.status(201).json(publicRepo(req, repo));
 });
 
@@ -127,33 +172,79 @@ reposRouter.delete("/:repoId", (req, res) => {
   res.json({ ok: true, deleted: { id: repo.id, name: repo.name } });
 });
 
-// Collaborators are managed from Settings, which only the owner sees.
-reposRouter.get("/:repoId/collaborators", (req, res) => {
-  const repo = reposRepo.get(req.params.repoId);
-  if (!repo) return res.status(404).json({ error: "repo not found" });
-  if (!requireOwner(req, res, repo)) return;
-  res.json(collaboratorsRepo.list(repo.id).map((u) => ({ username: u.username, display_name: u.display_name })));
-});
+// The parties (see negotiation.ts). Party A's people are added by the
+// owner; party B's leads by the owner before the contract is sent; party
+// B's team by its leads (and by the owner before sending).
+function partyParam(value: unknown): Party | null {
+  return value === "A" || value === "B" ? value : null;
+}
 
-reposRouter.post("/:repoId/collaborators", (req, res) => {
+reposRouter.post("/:repoId/parties/:party", (req, res) => {
   const repo = reposRepo.get(req.params.repoId);
   if (!repo) return res.status(404).json({ error: "repo not found" });
-  if (!requireOwner(req, res, repo)) return;
+  const party = partyParam(req.params.party);
+  if (!party) return res.status(404).json({ error: "no such party" });
+  const actor = requireUser(req, res);
+  if (!actor) return;
+  // The owner names party B's leads; anyone else adding to B adds team.
+  const role = party === "B" && actor.id === repo.owner_id ? "lead" : "member";
+  if (!canManageParty(actor, repo, party, role)) {
+    return res.status(403).json({
+      error:
+        party === "A"
+          ? "Only the repo's owner can add people to party A."
+          : repo.sent_at
+            ? "Only party B's leads can add people to party B once the contract has been sent."
+            : "Only the repo's owner can choose party B before the contract is sent.",
+    });
+  }
   const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
   const user = username ? usersRepo.findByUsername(username) : undefined;
   if (!user) return res.status(404).json({ error: `No Git Law account named "${username}".` });
-  if (user.id === repo.owner_id) return res.status(400).json({ error: "The owner already has access." });
-  collaboratorsRepo.add(repo.id, user.id);
-  res.status(201).json({ username: user.username, display_name: user.display_name });
+  if (user.id === repo.owner_id) return res.status(400).json({ error: "The owner is already party A." });
+  const existing = collaboratorsRepo.get(repo.id, user.id);
+  if (existing) {
+    return res.status(400).json({ error: `${user.username} is already in party ${existing.party}.` });
+  }
+  collaboratorsRepo.add(repo.id, user.id, party, role);
+  res.status(201).json(publicRepo(req, reposRepo.get(repo.id)!));
 });
 
-reposRouter.delete("/:repoId/collaborators/:username", (req, res) => {
+reposRouter.delete("/:repoId/parties/:party/:username", (req, res) => {
   const repo = reposRepo.get(req.params.repoId);
   if (!repo) return res.status(404).json({ error: "repo not found" });
-  if (!requireOwner(req, res, repo)) return;
+  const party = partyParam(req.params.party);
+  if (!party) return res.status(404).json({ error: "no such party" });
+  const actor = requireUser(req, res);
+  if (!actor) return;
   const user = usersRepo.findByUsername(req.params.username);
-  if (user) collaboratorsRepo.remove(repo.id, user.id);
-  res.json({ ok: true });
+  const member = user ? collaboratorsRepo.get(repo.id, user.id) : undefined;
+  if (!user || member?.party !== party) return res.status(404).json({ error: "not in that party" });
+  if (!canManageParty(actor, repo, party, member.role)) {
+    return res.status(403).json({ error: "You can't remove people from this party." });
+  }
+  collaboratorsRepo.remove(repo.id, user.id);
+  res.json(publicRepo(req, reposRepo.get(repo.id)!));
+});
+
+// Sends the contract to party B: negotiation starts, and from then on the
+// default branch only changes through accepted pull requests. Can't be
+// undone, or party A could take the contract back and rewrite it alone.
+reposRouter.post("/:repoId/send", (req, res) => {
+  const found = reposRepo.get(req.params.repoId);
+  if (!found) return res.status(404).json({ error: "repo not found" });
+  if (!requireOwner(req, res, found)) return;
+  const repo = ensureDefaultBranch(found);
+  if (repo.sent_at) return res.status(409).json({ error: "This contract has already been sent." });
+  if (collaboratorsRepo.list(repo.id, "B").length === 0) {
+    return res.status(400).json({ error: "Add the other party (party B) before sending." });
+  }
+  if (!listRepoBranches(repo.bare_path).some((b) => b.name === repo.default_branch)) {
+    return res.status(400).json({ error: `Push the contract to ${repo.default_branch} before sending it.` });
+  }
+  reposRepo.markSent(repo.id);
+  const sent = reposRepo.get(repo.id)!;
+  res.json({ ...publicRepo(req, sent), branches: branchesFor(req, sent) });
 });
 
 reposRouter.get("/:repoId/branches", (req, res) => {

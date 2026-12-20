@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
-import { canWriteDefaultBranch, sessionsRepo, type Repo, type User } from "@gitlaw/core";
+import { sessionsRepo, type Repo, type User } from "@gitlaw/core";
 
 export const SESSION_COOKIE = "gitlaw_session";
 
