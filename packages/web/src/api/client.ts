@@ -106,8 +106,6 @@ export interface PrDetail {
   diffs: FileDiff[];
   compareBranch: string;
   compareSha: string;
-  /** Which version of compareBranch the redline is against (see the PR route). */
-  compareAsOf: "now" | "branched" | "merged" | "created";
 }
 
 export interface TreeEntry {
@@ -155,8 +153,7 @@ export const api = {
       `/repos/${repoId}/preview?rev=${encodeURIComponent(rev)}&path=${encodeURIComponent(path)}`
     ),
   listPrs: (repoId: string) => request<PullRequest[]>(`/repos/${repoId}/prs`),
-  getPr: (repoId: string, prId: string, compareTo?: string) =>
-    request<PrDetail>(`/repos/${repoId}/prs/${prId}${compareTo ? `?compareTo=${encodeURIComponent(compareTo)}` : ""}`),
+  getPr: (repoId: string, prId: string) => request<PrDetail>(`/repos/${repoId}/prs/${prId}`),
   deletePr: (repoId: string, prId: string) =>
     request<{ ok: true; deleted: PullRequest }>(`/repos/${repoId}/prs/${prId}`, { method: "DELETE" }),
   approvePr: (repoId: string, prId: string) =>
@@ -165,12 +162,6 @@ export const api = {
     request<PullRequest>(`/repos/${repoId}/prs/${prId}/reject`, {
       method: "POST",
       body: JSON.stringify({ comment }),
-    }),
-  /** Records that `branch` (made in the user's local folder) revises this PR. */
-  recordRevisionOrigin: (repoId: string, prId: string, branch: string) =>
-    request<{ branch: string; sourcePr: PullRequest }>(`/repos/${repoId}/prs/${prId}/revision-origin`, {
-      method: "POST",
-      body: JSON.stringify({ branch }),
     }),
   getBranchOrigin: (repoId: string, branch: string) =>
     request<{ pr: PullRequest | null }>(`/repos/${repoId}/branch-origin?branch=${encodeURIComponent(branch)}`),

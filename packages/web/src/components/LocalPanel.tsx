@@ -433,7 +433,6 @@ function LinkedLocalPanel({ repo, user }: { repo: Repo; user: User }) {
         check={remoteCheck}
         diff={remoteDiff}
         current={status.currentBranch}
-        branchWaits={!repo.branchCreateBlockedReason}
       />
       {error && <p style={{ color: "var(--danger)" }}>{error}</p>}
       {syncMsg && <p style={{ color: "var(--muted)", fontSize: 13 }}>{syncMsg}</p>}
@@ -501,13 +500,10 @@ function SyncStatus({
   check,
   diff,
   current,
-  branchWaits,
 }: {
   check: "checking" | "done" | "failed";
   diff: RemoteComparison | null;
   current: string | null;
-  /** Say that Create branch is off until Sync (when that's the reason). */
-  branchWaits: boolean;
 }) {
   if (check === "checking") return <p className="sync-status">Checking the server for changes…</p>;
   if (check === "failed" || !diff) {
@@ -558,7 +554,7 @@ function SyncStatus({
     <div className="sync-status differs">
       <strong>
         {serverAhead
-          ? "⬇ The server has changes your folder doesn't. Click Sync to bring them in:"
+          ? "The server has changes you don't. Sync to get them:"
           : "Your folder differs from the server:"}
       </strong>
       <ul>
@@ -566,11 +562,7 @@ function SyncStatus({
           <li key={i}>{item}</li>
         ))}
       </ul>
-      {serverAhead && branchWaits && (
-        <p style={{ margin: "6px 0 0" }}>
-          Create branch is off until you Sync, so new branches start from the latest version of the contract.
-        </p>
-      )}
+
     </div>
   );
 }

@@ -378,7 +378,6 @@ async function main() {
 
   // --- An old, merged PR still shows its own changes after later merges ---
   const pr1Later = await apiGet(`/api/repos/${repoId}/prs/${pr1.id}`);
-  assert.equal(pr1Later.compareAsOf, "merged");
   const laterChanges = pr1Later.diffs[0].redline.changes;
   const laterAdded = laterChanges.filter((c: any) => c.added).map((c: any) => c.value).join("");
   const laterRemoved = laterChanges.filter((c: any) => c.removed).map((c: any) => c.value).join("");
@@ -388,6 +387,25 @@ async function main() {
   assert.doesNotMatch(laterAdded + laterRemoved, /60 days|45 days|terminate/, "later PRs' changes must not leak in");
   assert.deepEqual(laterChanges, redline1.changes, "same redline as before it merged");
   console.log("[e2e] a merged PR keeps showing its own redline after later PRs merge");
+
+  // Bob's PR was never merged, but main now holds its commits (Alice's
+  // counter was built on top of it): it must still show its own changes.
+  const pr2Later = await apiGet(`/api/repos/${repoId}/prs/${pr2.id}`);
+  const pr2Added = pr2Later.diffs[0]?.redline.changes.filter((c: any) => c.added).map((c: any) => c.value).join("") ?? "";
+  assert.match(pr2Added, /45 days/, "a PR whose commits reached main another way must not show an empty redline");
+  console.log("[e2e] a PR built on by a merged counter still shows its own redline");
+
+  // Alice's counter was branched off Bob's branch (from a copy fetched
+  // before his 45-day revision): it's compared with that branch as she
+  // branched it (30 days -> 60 days), not with main or his later version.
+  const pr3Later = await apiGet(`/api/repos/${repoId}/prs/${pr3.id}`);
+  assert.equal(pr3Later.compareBranch, "party2-edits-2");
+  const pr3Changes = pr3Later.diffs[0].redline.changes;
+  const pr3Text = (k: string) => pr3Changes.filter((c: any) => c[k]).map((c: any) => c.value).join("");
+  assert.match(pr3Text("added"), /60/);
+  assert.match(pr3Text("removed"), /30/);
+  assert.doesNotMatch(pr3Text("added") + pr3Text("removed"), /TWO|deposit/, "only the counter's own change");
+  console.log("[e2e] a counter-branch PR is compared with the branch it came off, as it was then");
 
   // --- The hook endpoint only takes notifications from the server's own pushes ---
   const aliceId = (await apiGet("/api/auth/me", aliceCookie)).user.id;

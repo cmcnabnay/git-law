@@ -23,7 +23,7 @@ export function PartiesPanel({ repo, onChange }: { repo: Repo; onChange: (repo: 
         repo={repo}
         party="A"
         title={`Party A: ${repo.owner?.display_name ?? "the owner"}'s side`}
-        note="The repo's owner and the team they add. Before the contract is sent, party A can push to it directly."
+        note="" 
         canAdd={canManageA}
         canRemove={(p) => canManageA && p.role !== "lead"}
         addLabel="Add to party A"
@@ -33,20 +33,12 @@ export function PartiesPanel({ repo, onChange }: { repo: Repo; onChange: (repo: 
         repo={repo}
         party="B"
         title="Party B: the other side"
-        note={
-          sent
-            ? "Party B's leads add the rest of their team here."
-            : "Choose who you're negotiating with. They become party B's leads and can add their own team once you send the contract."
-        }
+        note="" 
         canAdd={canManageB}
         canRemove={canRemoveB}
         addLabel={repo.isOwner && !sent ? "Add party B lead" : "Add to party B"}
         onChange={onChange}
       />
-      <p style={{ color: "var(--muted)", fontSize: 13 }}>
-        Only the people listed here can push branches, open and decide pull requests, or comment. Anyone else can read
-        the repo but not take part.
-      </p>
     </div>
   );
 }
@@ -63,9 +55,7 @@ function SendCard({ repo, onChange }: { repo: Repo; onChange: (repo: Repo) => vo
       <div className="card negotiation-status sent">
         <h3 style={{ marginTop: 0 }}>Negotiating</h3>
         <p style={{ margin: 0, fontSize: 14 }}>
-          Sent to {partyB || "party B"} on {new Date(repo.sent_at + "Z").toLocaleString()}.{" "}
-          <span className="mono">{repo.default_branch}</span> is the agreed contract: it only changes when a pull
-          request is accepted, and nobody can push to it.
+          Sent to {partyB || "party B"} on {new Date(repo.sent_at + "Z").toLocaleString()}.
         </p>
       </div>
     );
@@ -93,17 +83,11 @@ function SendCard({ repo, onChange }: { repo: Repo; onChange: (repo: Repo) => vo
   return (
     <div className="card negotiation-status">
       <h3 style={{ marginTop: 0 }}>Draft</h3>
-      <p style={{ marginTop: 0, fontSize: 14 }}>
-        Party A can push to <span className="mono">{repo.default_branch}</span> while it's a draft. Party B can't push
-        anything yet. Sending starts the negotiation: after that,{" "}
-        <span className="mono">{repo.default_branch}</span> only changes through pull requests the other side accepts.
-      </p>
       {repo.isOwner &&
         (confirming ? (
           <div className="send-confirm">
             <p style={{ marginTop: 0, fontSize: 14 }}>
-              <strong>Send to {partyB}?</strong> This can't be undone: you won't be able to push to{" "}
-              <span className="mono">{repo.default_branch}</span> again.
+              <strong>Send to {partyB}?</strong> This can't be undone.
             </p>
             <div style={{ display: "flex", gap: 8 }}>
               <button className="primary" onClick={send} disabled={busy}>
@@ -162,7 +146,7 @@ function PartyCard(props: {
   return (
     <div className="card">
       <h3 style={{ marginTop: 0 }}>{props.title}</h3>
-      <p style={{ color: "var(--muted)", fontSize: 13, marginTop: 0 }}>{props.note}</p>
+      {props.note && <p style={{ color: "var(--muted)", fontSize: 13, marginTop: 0 }}>{props.note}</p>}
       {people.length === 0 && <p style={{ fontSize: 14 }}>Nobody yet.</p>}
       {people.map((p) => (
         <div className="repo-row" key={p.username}>

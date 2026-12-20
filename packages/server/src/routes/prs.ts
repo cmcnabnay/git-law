@@ -6,19 +6,13 @@ import {
   approvePr,
   rejectPr,
   addComment,
-  branchOriginsRepo,
   computePrDiff,
   reviewAccess,
   partyOf,
-  pushBlockedReason,
-  branchCreateBlockedReason,
   prAuthorId,
   usersRepo,
   type PullRequest,
   type Repo,
-  branchExists,
-  branchHeadSha,
-  mergeBase,
   type FileDiff,
 } from "@gitlaw/core";
 import { asyncHandler } from "../asyncHandler.js";
@@ -94,39 +88,11 @@ prsRouter.get<PrParams>(
     const pr = prRepo.get(req.params.prId);
     if (!pr || pr.repo_id !== repo.id) return res.status(404).json({ error: "pull request not found" });
 
-    // By default the redline shows what this PR itself changes: its head
-    // against the version of the base branch it was made from (the merge
-    // base, like GitHub's PR diff). Comparing with the branch's *current*
-    // head instead would count everything merged since (other PRs) as this
-    // PR undoing it. A merged PR is compared with the base branch as it
-    // stood when it was merged (the merge commit's first parent), so it
-    // keeps showing the same changes after more PRs land.
-    // ?compareTo=<branch> picks another branch to compare with directly,
-    // as it is now. Nothing here changes what the PR merges into.
-    const picked = req.query.compareTo as string | undefined;
-    const defaultBranch = pr.base_branch ?? pr.target_branch;
-    let compareBranch = picked ?? defaultBranch;
-    let baseSha = pr.base_sha;
-    let compareAsOf: "now" | "branched" | "merged" | "created" = "created";
-    if (picked && branchExists(repo.bare_path, picked)) {
-      baseSha = branchHeadSha(repo.bare_path, picked);
-      compareAsOf = "now";
-    } else {
-      compareBranch = picked && !branchExists(repo.bare_path, picked) ? defaultBranch : compareBranch;
-      const mergedSha = pr.status === "merged"
-        ? [...eventsRepo.listForPr(pr.id)].reverse().find((e) => e.type === "merged" && e.sha)?.sha
-        : undefined;
-      const baseTip = mergedSha
-        ? `${mergedSha}^1`
-        : branchExists(repo.bare_path, compareBranch)
-          ? branchHeadSha(repo.bare_path, compareBranch)
-          : null;
-      const shared = baseTip && isRealCommit(pr.head_sha) ? mergeBase(repo.bare_path, baseTip, pr.head_sha) : null;
-      if (shared) {
-        baseSha = shared;
-        compareAsOf = mergedSha ? "merged" : "branched";
-      }
-    }
+    // A PR is always compared with the branch it was made from, as that
+    // branch was when this one was first pushed (recorded on the PR), so
+    // its redline never shifts as other PRs merge.
+    const compareBranch = pr.base_branch ?? pr.target_branch;
+    const baseSha = pr.base_sha;
 
     const diffs: FileDiff[] =
       isRealCommit(pr.head_sha) && isRealCommit(baseSha)
@@ -139,10 +105,6 @@ prsRouter.get<PrParams>(
       diffs,
       compareBranch,
       compareSha: baseSha,
-      /** Which version of compareBranch the redline is against: as it is
-       * now (picked directly), where this PR branched from it, as it was
-       * when this PR merged, or the snapshot taken when the PR opened. */
-      compareAsOf,
     });
   })
 );
@@ -189,29 +151,6 @@ prsRouter.post<PrParams>("/:prId/reject", (req, res) => {
 
   const updated = rejectPr(pr.id, reviewer.username, req.body?.comment ?? null);
   res.json(updated);
-});
-
-// "Revise on a new branch" makes the branch in the user's own local folder
-// (in the browser), not here; this only records which PR it revises (see GET
-// /repos/:repoId/branch-origin), so editing on it shows this PR's redline.
-// The branch reaches the server when it's pushed, as the pusher's own.
-prsRouter.post<PrParams>("/:prId/revision-origin", (req, res) => {
-  const repo = reposRepo.get(req.params.repoId);
-  if (!repo) return res.status(404).json({ error: "repo not found" });
-  const pr = prRepo.get(req.params.prId);
-  if (!pr || pr.repo_id !== repo.id) return res.status(404).json({ error: "pull request not found" });
-  const user = requireUser(req, res);
-  if (!user) return;
-  const blocked = pushBlockedReason(user, repo) ?? branchCreateBlockedReason(repo);
-  if (blocked) return res.status(403).json({ error: blocked });
-  const name = typeof req.body?.branch === "string" ? req.body.branch.trim() : "";
-  if (!name) return res.status(400).json({ error: "branch is required" });
-  // An existing branch's history is already settled.
-  if (branchExists(repo.bare_path, name)) {
-    return res.status(409).json({ error: `A branch named ${name} already exists on the server. Pick another name.` });
-  }
-  branchOriginsRepo.set(repo.id, name, pr.id);
-  res.status(201).json({ branch: name, sourcePr: pr });
 });
 
 prsRouter.post<PrParams>("/:prId/comments", (req, res) => {

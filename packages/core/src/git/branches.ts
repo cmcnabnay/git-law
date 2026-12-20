@@ -76,20 +76,19 @@ function ancestorCount(barePath: string, sha: string): number {
 }
 
 /**
- * Finds which existing branch a newly-pushed branch was most likely created
- * from, so its PR can diff against that branch instead of always `main`.
+ * Finds which existing branch a newly-pushed branch was created from, and
+ * the commit it forked at, so its PR compares against that.
  *
- * A candidate branch B qualifies if `pushedSha` is a descendant of B (B's
- * entire history is contained in it) — checked via `merge-base(pushedSha, B)
- * === B`. Both `main` and, say, an intermediate branch it was stacked on
- * will usually qualify at once, so among qualifiers this picks the deepest
- * one (most commits reachable from it) since that's the nearest, most
- * specific ancestor rather than the root.
+ * For each other branch B, the fork point is `merge-base(pushedSha, B)`:
+ * the newest commit the two share. The parent is the branch with the
+ * newest (deepest) fork point, which also finds the right parent when the
+ * new branch was made from an older commit of B (a copy that wasn't synced)
+ * rather than its tip. Ties go to a branch whose tip is the fork point
+ * itself, then to the default branch.
  *
- * Falls back to `defaultBranch` (matching pre-feature behavior) whenever
- * nothing else qualifies — including when `pushedSha` isn't a real object in
- * this repo yet, which happens in tests that fake pushes with synthetic
- * shas; real pushes always land the object before the hook runs.
+ * Falls back to the default branch's head when nothing shares history —
+ * including when `pushedSha` isn't a real object in this repo yet, which
+ * happens in tests that fake pushes with synthetic shas.
  */
 export function detectParentBranch(
   barePath: string,
@@ -97,18 +96,19 @@ export function detectParentBranch(
   pushedSha: string,
   defaultBranch: string
 ): { branch: string; sha: string } {
-  const fallback = { branch: defaultBranch, sha: branchHeadSha(barePath, defaultBranch) };
-
-  let best: { branch: string; sha: string; depth: number } | null = null;
+  let best: { branch: string; sha: string; depth: number; atTip: boolean } | null = null;
   for (const candidate of listBranches(barePath)) {
     if (candidate.name === pushedBranch || candidate.headSha === pushedSha) continue;
-    const base = mergeBase(barePath, pushedSha, candidate.headSha);
-    if (base !== candidate.headSha) continue;
-    const depth = ancestorCount(barePath, candidate.headSha);
-    if (!best || depth > best.depth) {
-      best = { branch: candidate.name, sha: candidate.headSha, depth };
-    }
+    const fork = mergeBase(barePath, pushedSha, candidate.headSha);
+    if (!fork) continue;
+    const depth = ancestorCount(barePath, fork);
+    const atTip = fork === candidate.headSha;
+    const better =
+      !best ||
+      depth > best.depth ||
+      (depth === best.depth &&
+        ((atTip && !best.atTip) || (atTip === best.atTip && candidate.name === defaultBranch)));
+    if (better) best = { branch: candidate.name, sha: fork, depth, atTip };
   }
-
-  return best ? { branch: best.branch, sha: best.sha } : fallback;
+  return best ? { branch: best.branch, sha: best.sha } : { branch: defaultBranch, sha: branchHeadSha(barePath, defaultBranch) };
 }

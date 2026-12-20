@@ -438,34 +438,6 @@ export async function syncFromRemote(fs: FsaFs, fallbackName?: string): Promise<
  * target commit's files into the working directory or index (that's what
  * `git.checkout` does), so without the explicit checkout below the working
  * tree is silently left showing whatever branch was checked out before. */
-/** Syncs the whole folder with the server (like the Local tab's Sync: see
- * syncFromRemote), then makes `newBranch` at `commit` (e.g. a pull request's
- * latest commit) and switches to it — `git pull` for every branch, then
- * `git checkout -b <newBranch> <commit>`. Nothing is sent to the server: the
- * branch reaches it when it's pushed. Refuses with uncommitted changes, which
- * switching could overwrite. Returns what the sync did. */
-export async function createBranchFromCommit(
-  fs: FsaFs,
-  newBranch: string,
-  commit: string,
-  fallbackName?: string
-): Promise<SyncResult> {
-  if ((await git.listBranches({ fs, dir: DIR })).includes(newBranch)) {
-    throw new Error(`Your folder already has a branch named ${newBranch}. Pick another name.`);
-  }
-  if (await isDirty(fs)) {
-    throw new Error("Your folder has uncommitted changes. Commit them first, then create the branch.");
-  }
-  const synced = await syncFromRemote(fs, fallbackName);
-  if ((await git.listBranches({ fs, dir: DIR })).includes(newBranch)) {
-    // The sync brought down a server branch with this name.
-    throw new Error(`A branch named ${newBranch} already exists on the server. Pick another name.`);
-  }
-  await git.branch({ fs, dir: DIR, ref: newBranch, object: commit, checkout: false });
-  await git.checkout({ fs, dir: DIR, ref: newBranch, force: false });
-  return synced;
-}
-
 export async function createBranch(fs: FsaFs, newBranch: string, fromBranch: string): Promise<void> {
   await git.branch({ fs, dir: DIR, ref: newBranch, object: fromBranch, checkout: false });
   await git.checkout({ fs, dir: DIR, ref: newBranch, force: false });
