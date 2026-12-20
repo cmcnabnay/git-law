@@ -163,6 +163,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ comment }),
     }),
+  /** Records that `branch` (made locally from this PR) answers it. */
+  recordRevisionOrigin: (repoId: string, prId: string, branch: string) =>
+    request<{ branch: string }>(`/repos/${repoId}/prs/${prId}/revision-origin`, {
+      method: "POST",
+      body: JSON.stringify({ branch }),
+    }),
   getBranchOrigin: (repoId: string, branch: string) =>
     request<{ pr: PullRequest | null }>(`/repos/${repoId}/branch-origin?branch=${encodeURIComponent(branch)}`),
   addComment: (repoId: string, prId: string, comment: string) =>

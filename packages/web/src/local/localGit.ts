@@ -438,6 +438,32 @@ export async function syncFromRemote(fs: FsaFs, fallbackName?: string): Promise<
  * target commit's files into the working directory or index (that's what
  * `git.checkout` does), so without the explicit checkout below the working
  * tree is silently left showing whatever branch was checked out before. */
+/** What clicking Sync, switching to `prBranch` and creating `newBranch`
+ * from it in the Local tab does, in one go. Refuses with uncommitted
+ * changes, or when the folder's copy of `prBranch` doesn't match the
+ * server's after syncing. Returns what the sync did. */
+export async function createBranchFromPrBranch(
+  fs: FsaFs,
+  prBranch: string,
+  newBranch: string,
+  fallbackName?: string
+): Promise<SyncResult> {
+  if (await isDirty(fs)) {
+    throw new Error("Your folder has uncommitted changes. Commit them first.");
+  }
+  const synced = await syncFromRemote(fs, fallbackName);
+  const local = await git.listBranches({ fs, dir: DIR });
+  if (local.includes(newBranch)) throw new Error(`A branch named ${newBranch} already exists. Pick another name.`);
+  if (!local.includes(prBranch)) throw new Error(`${prBranch} isn't on the server anymore.`);
+  const mine = await git.resolveRef({ fs, dir: DIR, ref: `refs/heads/${prBranch}` });
+  if (mine !== (await remoteOidOf(fs, prBranch))) {
+    throw new Error(`Your copy of ${prBranch} differs from the server's. Sync it from the Local tab first.`);
+  }
+  await checkoutBranch(fs, prBranch);
+  await createBranch(fs, newBranch, prBranch);
+  return synced;
+}
+
 export async function createBranch(fs: FsaFs, newBranch: string, fromBranch: string): Promise<void> {
   await git.branch({ fs, dir: DIR, ref: newBranch, object: fromBranch, checkout: false });
   await git.checkout({ fs, dir: DIR, ref: newBranch, force: false });

@@ -4,6 +4,9 @@ import { api, type PrDetail, type Repo } from "../api/client.js";
 import { RedlineDiffView } from "../components/RedlineDiffView.js";
 import { useSetRepoHeaderName } from "../context/repoHeader.js";
 import { useAuth } from "../context/auth.js";
+import { FsaFs, fsaRepo } from "../local/fsaFs.js";
+import { loadDirHandle, queryReadWritePermission, requestReadWritePermission } from "../local/handleStore.js";
+import { createBranchFromPrBranch } from "../local/localGit.js";
 
 const EVENT_LABEL: Record<string, string> = {
   created: "opened this pull request",
@@ -29,6 +32,37 @@ export function PrDetailPage() {
   const [rejectComment, setRejectComment] = useState("");
   const [showRejectBox, setShowRejectBox] = useState(false);
   const [comment, setComment] = useState("");
+
+  const [newBranch, setNewBranch] = useState("");
+  const [branchBusy, setBranchBusy] = useState(false);
+  const [branchError, setBranchError] = useState<string | null>(null);
+  const [createdBranch, setCreatedBranch] = useState<string | null>(null);
+
+  /** Sync, switch to the PR's branch, and branch from it, in the user's
+   * linked local folder. */
+  async function handleCreateBranch(e: React.FormEvent) {
+    e.preventDefault();
+    const name = newBranch.trim();
+    if (!name || !repo || !user || !detail || !prId) return;
+    setBranchBusy(true);
+    setBranchError(null);
+    setCreatedBranch(null);
+    try {
+      const handle = await loadDirHandle(user.id, repo.id);
+      if (!handle) throw new Error("Link a local folder in the Local tab first.");
+      if ((await queryReadWritePermission(handle)) !== "granted" && (await requestReadWritePermission(handle)) !== "granted") {
+        throw new Error("Access to your local folder wasn't granted.");
+      }
+      await api.recordRevisionOrigin(repo.id, prId, name);
+      await createBranchFromPrBranch(new FsaFs(handle, fsaRepo(repo, user.id)), detail.pr.branch, name, user.display_name);
+      setCreatedBranch(name);
+      setNewBranch("");
+    } catch (err: any) {
+      setBranchError(err.message);
+    } finally {
+      setBranchBusy(false);
+    }
+  }
 
   function load() {
     if (!repoId || !prId) return;
@@ -208,6 +242,29 @@ export function PrDetailPage() {
         </div>
       )}
 
+      {pr.status === "rejected" && repo.myParty && !repo.pushBlockedReason && (
+        <form className="card" onSubmit={handleCreateBranch}>
+          <h3 style={{ marginTop: 0 }}>Create a branch from {pr.branch}</h3>
+          <div style={{ display: "flex", gap: 8 }}>
+            <input
+              value={newBranch}
+              onChange={(e) => setNewBranch(e.target.value)}
+              placeholder="New branch name"
+              style={{ flex: 1 }}
+            />
+            <button className="primary" disabled={branchBusy || !newBranch.trim()}>
+              {branchBusy ? "Creating…" : "Create branch"}
+            </button>
+          </div>
+          {createdBranch && (
+            <p style={{ color: "var(--success)", fontSize: 13, marginBottom: 0 }}>
+              Switched to <span className="mono">{createdBranch}</span>.{" "}
+              <Link to={`/repos/${repo.id}?tab=local`}>Open the Local tab</Link>
+            </p>
+          )}
+          {branchError && <p style={{ color: "var(--danger)", fontSize: 13, marginBottom: 0 }}>{branchError}</p>}
+        </form>
+      )}
 
       <div className="card">
         <h3 style={{ marginTop: 0 }}>Activity</h3>

@@ -9,6 +9,10 @@ import {
   computePrDiff,
   reviewAccess,
   partyOf,
+  pushBlockedReason,
+  branchCreateBlockedReason,
+  branchOriginsRepo,
+  listBranches,
   prAuthorId,
   usersRepo,
   type PullRequest,
@@ -151,6 +155,29 @@ prsRouter.post<PrParams>("/:prId/reject", (req, res) => {
 
   const updated = rejectPr(pr.id, reviewer.username, req.body?.comment ?? null);
   res.json(updated);
+});
+
+// A branch made in someone's local folder from a rejected PR (the only
+// time the PR page offers it) is recorded as answering that PR, so the
+// Local tab's editor shows the PR's redline on it. The branch itself only
+// reaches the server when it's pushed.
+prsRouter.post<PrParams>("/:prId/revision-origin", (req, res) => {
+  const repo = reposRepo.get(req.params.repoId);
+  if (!repo) return res.status(404).json({ error: "repo not found" });
+  const pr = prRepo.get(req.params.prId);
+  if (!pr || pr.repo_id !== repo.id) return res.status(404).json({ error: "pull request not found" });
+  const user = requireUser(req, res);
+  if (!user) return;
+  const blocked = pushBlockedReason(user, repo) ?? branchCreateBlockedReason(repo);
+  if (blocked) return res.status(403).json({ error: blocked });
+  if (pr.status !== "rejected") return res.status(409).json({ error: "Branches can only be made from a rejected pull request." });
+  const name = typeof req.body?.branch === "string" ? req.body.branch.trim() : "";
+  if (!name) return res.status(400).json({ error: "branch is required" });
+  if (listBranches(repo.bare_path).some((b) => b.name === name)) {
+    return res.status(409).json({ error: `A branch named ${name} already exists. Pick another name.` });
+  }
+  branchOriginsRepo.set(repo.id, name, pr.id);
+  res.status(201).json({ branch: name });
 });
 
 prsRouter.post<PrParams>("/:prId/comments", (req, res) => {
