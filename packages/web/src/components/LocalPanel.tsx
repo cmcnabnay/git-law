@@ -384,7 +384,11 @@ function LinkedLocalPanel({ repo, user }: { repo: Repo; user: User }) {
             {busy === "sync" ? "Syncing…" : toPull ? `Sync ↓${toPull}` : "Sync"}
           </button>
           <button
-            onClick={() => setShowCreateBranch((v) => !v)}
+            onClick={() => {
+              // Opens on the branch you're on.
+              if (!showCreateBranch && status.currentBranch) setNewBranchFrom(status.currentBranch);
+              setShowCreateBranch((v) => !v);
+            }}
             disabled={busy !== null || !!createBlocked}
             title={createBlocked ?? undefined}
           >
