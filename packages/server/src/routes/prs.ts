@@ -157,8 +157,8 @@ prsRouter.post<PrParams>("/:prId/reject", (req, res) => {
   res.json(updated);
 });
 
-// A branch made in someone's local folder from a rejected PR (the only
-// time the PR page offers it) is recorded as answering that PR, so the
+// A branch made in the reviewer's local folder as they reject a PR (the
+// only time the PR page offers it) is recorded as answering that PR, so the
 // Local tab's editor shows the PR's redline on it. The branch itself only
 // reaches the server when it's pushed.
 prsRouter.post<PrParams>("/:prId/revision-origin", (req, res) => {
