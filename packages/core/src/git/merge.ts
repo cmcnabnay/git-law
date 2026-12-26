@@ -42,11 +42,15 @@ export function pruneWorktrees(barePath: string): void {
  * one-file-one-editor-at-a-time shape, but if they occur the merge is
  * aborted and the worktree is always cleaned up, leaving the PR untouched
  * (still open) so the caller can report the failure.
+ *
+ * The merge commit is by `actor`, given to git explicitly: the server's own
+ * account often has no git name or email set, and git won't commit without.
  */
 export async function mergeBranchIntoMain(
   barePath: string,
   branch: string,
-  targetBranch: string
+  targetBranch: string,
+  actor: { name: string; email: string } = { name: "Git Law", email: "git-law@git-law.local" }
 ): Promise<{ mergeCommitSha: string }> {
   return withRepoLock(barePath, () => {
     pruneWorktrees(barePath);
@@ -64,7 +68,15 @@ export async function mergeBranchIntoMain(
           branch,
           "-m",
           `Merge branch '${branch}' into ${targetBranch}`,
-        ]);
+        ], {
+          env: {
+            ...process.env,
+            GIT_AUTHOR_NAME: actor.name,
+            GIT_AUTHOR_EMAIL: actor.email,
+            GIT_COMMITTER_NAME: actor.name,
+            GIT_COMMITTER_EMAIL: actor.email,
+          },
+        });
       } catch (err) {
         try {
           execFileSync("git", ["-C", worktreeDir, "merge", "--abort"]);

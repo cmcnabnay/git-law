@@ -1,4 +1,4 @@
-import { reposRepo, prRepo, eventsRepo, branchOriginsRepo, type PullRequest, type User } from "../db/repositories.js";
+import { reposRepo, usersRepo, prRepo, eventsRepo, branchOriginsRepo, type PullRequest, type User } from "../db/repositories.js";
 import { commitAuthorEmail } from "../git/bareRepo.js";
 import { detectParentBranch, createBranchAt, listBranches } from "../git/branches.js";
 import { mergeBranchIntoMain } from "../git/merge.js";
@@ -92,9 +92,16 @@ export async function approvePr(prId: string, actorEmail: string | null): Promis
   const repo = reposRepo.get(pr.repo_id);
   if (!repo) throw new Error(`Unknown repo: ${pr.repo_id}`);
 
+  const approver = actorEmail ? usersRepo.findByUsername(actorEmail) : undefined;
+
   // Let a merge failure propagate — the PR stays `open` and the caller
   // (the API route) is responsible for surfacing the error, not swallowing it.
-  const { mergeCommitSha } = await mergeBranchIntoMain(repo.bare_path, pr.branch, pr.target_branch);
+  const { mergeCommitSha } = await mergeBranchIntoMain(
+    repo.bare_path,
+    pr.branch,
+    pr.target_branch,
+    approver ? { name: approver.display_name, email: `${approver.username}@git-law.local` } : undefined
+  );
 
   prRepo.setStatus(pr.id, "merged");
   prRepo.setTurn(pr.id, null);

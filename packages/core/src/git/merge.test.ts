@@ -32,7 +32,15 @@ test("mergeBranchIntoMain replaces main's content with the branch's (theirs), th
   git(seedDir, "commit", "-m", "feature commit");
   git(seedDir, "push", "origin", "feature");
 
-  const { mergeCommitSha } = await mergeBranchIntoMain(barePath, "feature", "main");
+  // As on a server whose account has no git name or email set.
+  git(barePath, "config", "user.useConfigOnly", "true");
+  process.env.GIT_CONFIG_GLOBAL = "/dev/null";
+  process.env.GIT_CONFIG_NOSYSTEM = "1";
+  const { mergeCommitSha } = await mergeBranchIntoMain(barePath, "feature", "main", {
+    name: "Alice",
+    email: "alice@git-law.local",
+  });
+  assert.equal(git(barePath, "log", "-1", "--format=%an <%ae>, %cn", "main").trim(), "Alice <alice@git-law.local>, Alice");
   assert.match(mergeCommitSha, /^[0-9a-f]{40}$/);
 
   const mainContent = execFileSync("git", ["-C", barePath, "show", "main:file.txt"], { encoding: "utf8" });
