@@ -80,7 +80,7 @@ export interface PullRequest {
 export interface PrEvent {
   id: number;
   pr_id: string;
-  type: "created" | "pushed" | "approved" | "rejected" | "merged" | "comment";
+  type: "created" | "pushed" | "approved" | "rejected" | "merged" | "comment" | "signed";
   actor_email: string | null;
   sha: string | null;
   comment: string | null;
@@ -102,6 +102,10 @@ export interface FileDiff {
 
 export interface PrDetail {
   pr: PullRequest;
+  /** The pull request holding a signature of this one, once it is signed. */
+  signature: { id: string; branch: string } | null;
+  /** The branch the signed-in account's signature would go on. */
+  signBranch: string | null;
   events: PrEvent[];
   diffs: FileDiff[];
   compareBranch: string;
@@ -158,6 +162,13 @@ export const api = {
     request<{ ok: true; deleted: PullRequest }>(`/repos/${repoId}/prs/${prId}`, { method: "DELETE" }),
   approvePr: (repoId: string, prId: string) =>
     request<PullRequest>(`/repos/${repoId}/prs/${prId}/approve`, { method: "POST" }),
+  /** Puts signed copies of the PR's documents on a new branch of the
+   * signer's; returns the pull request that opens. */
+  signPr: (repoId: string, prId: string, headSha: string, files: { path: string; contentBase64: string }[]) =>
+    request<PullRequest>(`/repos/${repoId}/prs/${prId}/sign`, {
+      method: "POST",
+      body: JSON.stringify({ headSha, files }),
+    }),
   rejectPr: (repoId: string, prId: string, comment: string) =>
     request<PullRequest>(`/repos/${repoId}/prs/${prId}/reject`, {
       method: "POST",

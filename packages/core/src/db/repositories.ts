@@ -37,7 +37,7 @@ export function toPublicUser(user: User): PublicUser {
 }
 
 export type PrStatus = "open" | "rejected" | "merged" | "closed";
-export type PrEventType = "created" | "pushed" | "approved" | "rejected" | "merged" | "closed" | "comment";
+export type PrEventType = "created" | "pushed" | "approved" | "rejected" | "merged" | "closed" | "comment" | "signed";
 
 export interface PullRequest {
   id: string;

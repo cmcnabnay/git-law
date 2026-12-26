@@ -2,11 +2,13 @@ import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api, type PrDetail, type Repo } from "../api/client.js";
 import { RedlineDiffView } from "../components/RedlineDiffView.js";
+import { SignPanel } from "../components/SignPanel.js";
 import { useSetRepoHeaderName } from "../context/repoHeader.js";
 import { useAuth } from "../context/auth.js";
 import { FsaFs, fsaRepo } from "../local/fsaFs.js";
 import { loadDirHandle, queryReadWritePermission, requestReadWritePermission } from "../local/handleStore.js";
 import { createBranchFromPrBranch } from "../local/localGit.js";
+import { isPreviewableDocument } from "../local/docxPreview.js";
 
 const EVENT_LABEL: Record<string, string> = {
   created: "opened this pull request",
@@ -16,6 +18,7 @@ const EVENT_LABEL: Record<string, string> = {
   merged: "merged",
   closed: "closed this pull request (branch deleted)",
   comment: "commented",
+  signed: "signed on",
 };
 
 export function PrDetailPage() {
@@ -36,6 +39,7 @@ export function PrDetailPage() {
   const [newBranch, setNewBranch] = useState("");
   const [branchError, setBranchError] = useState<string | null>(null);
   const [createdBranch, setCreatedBranch] = useState<string | null>(null);
+  const [signing, setSigning] = useState(false);
 
   function load() {
     if (!repoId || !prId) return;
@@ -141,6 +145,8 @@ export function PrDetailPage() {
   if (!detail || !repo) return <p>Loading...</p>;
 
   const { pr, events, diffs } = detail;
+  // The documents that can be signed here: .docx files this PR leaves in place.
+  const signable = diffs.filter((d) => d.newHtml !== null && isPreviewableDocument(d.path)).map((d) => d.path);
   const signInHref = `/login?next=${encodeURIComponent(location.pathname)}`;
 
   return (
@@ -216,10 +222,22 @@ export function PrDetailPage() {
         <div className="card">
           <h3 style={{ marginTop: 0 }}>Review</h3>
           <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
-            <button className="primary" disabled={busy} onClick={handleApprove}>
+            <button className="primary" disabled={busy || signing} onClick={handleApprove}>
               Approve &amp; merge
             </button>
-            <button className="danger" disabled={busy} onClick={() => setShowRejectBox((v) => !v)}>
+            {!detail.signature && (
+              <button
+                disabled={busy || signing || signable.length === 0}
+                title={signable.length === 0 ? "This pull request has no .docx document to sign." : undefined}
+                onClick={() => {
+                  setShowRejectBox(false);
+                  setSigning(true);
+                }}
+              >
+                Sign
+              </button>
+            )}
+            <button className="danger" disabled={busy || signing} onClick={() => setShowRejectBox((v) => !v)}>
               Reject
             </button>
           </div>
@@ -247,6 +265,27 @@ export function PrDetailPage() {
         </div>
       )}
 
+      {signing && detail.signBranch && (
+        <SignPanel
+          repoId={repo.id}
+          pr={pr}
+          branch={detail.signBranch}
+          paths={signable}
+          onClose={() => setSigning(false)}
+          onPushed={(signaturePrId) => {
+            setSigning(false);
+            setDetail(null);
+            navigate(`/repos/${repo.id}/prs/${signaturePrId}`);
+          }}
+        />
+      )}
+
+      {detail.signature && (
+        <p className="notice">
+          Signed on <span className="mono">{detail.signature.branch}</span>.{" "}
+          <Link to={`/repos/${repo.id}/prs/${detail.signature.id}`}>Open the signed version</Link>
+        </p>
+      )}
 
       {createdBranch && (
         <p style={{ color: "var(--success)", fontSize: 13 }}>
@@ -262,7 +301,7 @@ export function PrDetailPage() {
           <div className="event" key={ev.id}>
             <div>
               <strong>{ev.actor_email ?? "unknown"}</strong> {EVENT_LABEL[ev.type] ?? ev.type}
-              {ev.comment ? `: "${ev.comment}"` : ""}
+              {ev.comment ? (ev.type === "signed" ? ` ${ev.comment}` : `: "${ev.comment}"`) : ""}
             </div>
             <div className="meta">{ev.created_at}</div>
           </div>

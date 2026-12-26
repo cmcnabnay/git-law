@@ -407,6 +407,60 @@ async function main() {
   assert.doesNotMatch(pr3Text("added") + pr3Text("removed"), /TWO|deposit/, "only the counter's own change");
   console.log("[e2e] a counter-branch PR is compared with the branch it came off, as it was then");
 
+  // --- Signing: Alice signs Bob's PR, Bob countersigns, Alice merges ---
+  git(bobDir, "fetch", "-q", "origin");
+  git(bobDir, "checkout", "-q", "-b", "final-terms", "origin/main");
+  const finalTerms = ["This agreement is between Party A and Party B.", "The final terms.", "Party A: ____", "Party B: ____"];
+  const contract = path.join(bobDir, "contract.docx");
+  await genFixture(contract, finalTerms);
+  git(bobDir, "commit", "-qam", "final terms");
+  git(bobDir, "push", "-q", "origin", "final-terms");
+  const finalPr = await waitForOpenPr(repoId, "final-terms");
+
+  const signedFile = path.join(HOME, "contract-signed.docx");
+  const signBody = async (headSha: string, paragraphs: string[], filePath = "contract.docx") => {
+    await genFixture(signedFile, paragraphs);
+    return { headSha, files: [{ path: filePath, contentBase64: fs.readFileSync(signedFile).toString("base64") }] };
+  };
+  const signUrl = (prId: string) => `/api/repos/${repoId}/prs/${prId}/sign`;
+  const aliceSigned = [...finalTerms.slice(0, 2), "Party A: /s/ Alice", "Party B: ____"];
+  const aliceBody = await signBody(finalPr.head_sha, aliceSigned);
+  assert.equal((await apiPostRaw(signUrl(finalPr.id), aliceBody)).status, 401);
+  assert.equal((await apiPostRaw(signUrl(finalPr.id), aliceBody, bobCookie)).status, 403, "the author can't sign their own PR");
+  assert.equal((await apiPostRaw(signUrl(finalPr.id), aliceBody, carolCookie)).status, 403);
+  const stale = { ...aliceBody, headSha: finalPr.base_sha };
+  assert.equal((await apiPostRaw(signUrl(finalPr.id), stale, aliceCookie)).status, 409, "can't sign an outdated version");
+  const newFile = await signBody(finalPr.head_sha, aliceSigned, "other.docx");
+  assert.equal((await apiPostRaw(signUrl(finalPr.id), newFile, aliceCookie)).status, 422, "can't add files by signing");
+  // Over express's default 100kb JSON limit, as real contracts are.
+  const big = { ...aliceBody, padding: "x".repeat(300_000) };
+  const aliceRes = await apiPostRaw(signUrl(finalPr.id), big, aliceCookie);
+  assert.equal(aliceRes.status, 201);
+  const aliceSignPr: any = await aliceRes.json();
+  assert.equal(aliceSignPr.branch, "alice_sign");
+  assert.equal((await apiPostRaw(signUrl(finalPr.id), aliceBody, aliceCookie)).status, 409, "can't sign the same PR twice");
+
+  const aliceSignDetail = await apiGet(`/api/repos/${repoId}/prs/${aliceSignPr.id}`, bobCookie);
+  assert.equal(aliceSignDetail.pr.canReview, true, "the other party reviews the signature");
+  assert.equal(aliceSignDetail.pr.author.username, "alice");
+  assert.equal(aliceSignDetail.compareBranch, "final-terms", "only the signature shows as changed");
+  assert.equal(aliceSignDetail.signBranch, "bob_sign");
+  const signedSource = await apiGet(`/api/repos/${repoId}/prs/${finalPr.id}`);
+  assert.equal(signedSource.signature.id, aliceSignPr.id);
+
+  const bobBody = await signBody(aliceSignPr.head_sha, [...aliceSigned.slice(0, 3), "Party B: /s/ Bob"]);
+  const bobSignPr = await apiPost(signUrl(aliceSignPr.id), bobBody, bobCookie);
+  assert.equal(bobSignPr.branch, "bob_sign");
+  const bothMerged = await apiPost(`/api/repos/${repoId}/prs/${bobSignPr.id}/approve`, {}, aliceCookie);
+  assert.equal(bothMerged.status, "merged");
+  const signedMain = execFileSync("git", ["-C", barePath, "show", "main:contract.docx"]);
+  assert.ok(signedMain.equals(fs.readFileSync(signedFile)), "main must hold the contract with both signatures");
+
+  // A later signature by the same person gets a branch of its own.
+  const later = await apiGet(`/api/repos/${repoId}/prs/${finalPr.id}`, aliceCookie);
+  assert.equal(later.signBranch, "alice_sign_2");
+  console.log("[e2e] sign -> countersign -> merge puts both signatures on main");
+
   // --- The hook endpoint only takes notifications from the server's own pushes ---
   const aliceId = (await apiGet("/api/auth/me", aliceCookie)).user.id;
   const spoof = await apiPostRaw(`/api/repos/${repoId}/hook-notify`, {

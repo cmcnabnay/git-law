@@ -10,6 +10,7 @@ export * from "./git/branches.js";
 export * from "./git/changedFiles.js";
 export * from "./git/tree.js";
 export * from "./git/merge.js";
+export * from "./git/commitFiles.js";
 export * from "./diff/docxToHtml.js";
 export * from "./diff/docToText.js";
 export * from "./diff/wordDocument.js";

@@ -1,7 +1,8 @@
-import { reposRepo, prRepo, eventsRepo, branchOriginsRepo, type PullRequest } from "../db/repositories.js";
+import { reposRepo, prRepo, eventsRepo, branchOriginsRepo, type PullRequest, type User } from "../db/repositories.js";
 import { commitAuthorEmail } from "../git/bareRepo.js";
-import { detectParentBranch, createBranchAt } from "../git/branches.js";
+import { detectParentBranch, createBranchAt, listBranches } from "../git/branches.js";
 import { mergeBranchIntoMain } from "../git/merge.js";
+import { commitFilesOnNewBranch, type FileContent } from "../git/commitFiles.js";
 import { ensureDefaultBranch } from "../repoService.js";
 import { branchCreatorsRepo } from "../negotiation.js";
 
@@ -127,6 +128,58 @@ export function createRevisionBranch(
   branchOriginsRepo.set(repo.id, newBranch, pr.id);
   if (creatorId) branchCreatorsRepo.set(repo.id, newBranch, creatorId);
   return { branch: newBranch, sourcePr: pr };
+}
+
+// Usernames can't contain "_", so this can't be part of one.
+const SIGN_BRANCH = /^[^_]+_sign(?:_\d+)?$/;
+
+/** The branch `username`'s next signature goes on: <username>_sign, or
+ * <username>_sign_2 and so on when they've signed in this repo before. */
+export function nextSignBranch(barePath: string, username: string): string {
+  const taken = new Set(listBranches(barePath).map((b) => b.name));
+  const base = `${username}_sign`;
+  let name = base;
+  for (let n = 2; taken.has(name); n++) name = `${base}_${n}`;
+  return name;
+}
+
+/** The pull request holding a signature of `pr`, if it's been signed: open
+ * or merged (one that was rejected or closed doesn't count). */
+export function signaturePr(pr: PullRequest): PullRequest | null {
+  return (
+    prRepo
+      .listForRepo(pr.repo_id)
+      .find(
+        (p) =>
+          (p.status === "open" || p.status === "merged") &&
+          SIGN_BRANCH.test(p.branch) &&
+          branchOriginsRepo.sourcePr(pr.repo_id, p.branch)?.id === pr.id
+      ) ?? null
+  );
+}
+
+/**
+ * Signs `prId`: commits `files` (its documents with the signature typed in)
+ * on a new branch of the signer's, on top of the PR's head, and opens that
+ * branch's pull request, just as if the signer had branched, committed and
+ * pushed. The other party decides it, and can sign it in turn; merging the
+ * last signature brings the agreed text and every signature with it.
+ */
+export function signPr(prId: string, signer: User, files: FileContent[]): PullRequest {
+  const pr = prRepo.get(prId);
+  if (!pr) throw new Error(`Unknown pull request: ${prId}`);
+  const repo = reposRepo.get(pr.repo_id);
+  if (!repo) throw new Error(`Unknown repo: ${pr.repo_id}`);
+
+  const branch = nextSignBranch(repo.bare_path, signer.username);
+  const sha = commitFilesOnNewBranch(repo.bare_path, branch, pr.head_sha, files, `Signed by ${signer.display_name}`, {
+    name: signer.display_name,
+    email: `${signer.username}@git-law.local`,
+  });
+  branchOriginsRepo.set(repo.id, branch, pr.id);
+  const signature = createOrUpdatePr(repo.id, branch, sha, { pusherId: signer.id, oldSha: "0".repeat(40) })!;
+  eventsRepo.insert({ prId: pr.id, type: "signed", actorEmail: signer.username, sha, comment: branch });
+  return signature;
 }
 
 export function addComment(prId: string, actorEmail: string | null, comment: string): PullRequest {

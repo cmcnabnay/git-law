@@ -6,6 +6,9 @@ import {
   approvePr,
   rejectPr,
   addComment,
+  signPr,
+  signaturePr,
+  nextSignBranch,
   computePrDiff,
   reviewAccess,
   partyOf,
@@ -103,8 +106,12 @@ prsRouter.get<PrParams>(
         ? await computePrDiff(repo.bare_path, baseSha, pr.head_sha)
         : [];
 
+    const signature = signaturePr(pr);
     res.json({
       pr: { ...pr, ...prSides(req, repo, pr) },
+      signature: signature ? { id: signature.id, branch: signature.branch } : null,
+      // Where the signed-in account's signature would go.
+      signBranch: req.user ? nextSignBranch(repo.bare_path, req.user.username) : null,
       events: eventsRepo.listForPr(pr.id),
       diffs,
       compareBranch,
@@ -143,6 +150,41 @@ prsRouter.post<PrParams>(
     }
   })
 );
+
+// Signs the PR instead of approving it as it is: the reviewer's signed copy
+// of its documents goes on a branch of theirs, opening a pull request for
+// the other party (see signPr).
+prsRouter.post<PrParams>("/:prId/sign", (req, res) => {
+  const repo = reposRepo.get(req.params.repoId);
+  if (!repo) return res.status(404).json({ error: "repo not found" });
+  const pr = prRepo.get(req.params.prId);
+  if (!pr || pr.repo_id !== repo.id) return res.status(404).json({ error: "pull request not found" });
+  const signer = requireReviewer(req, res, repo, pr);
+  if (!signer) return;
+  const blocked = pushBlockedReason(signer, repo) ?? branchCreateBlockedReason(repo);
+  if (blocked) return res.status(403).json({ error: blocked });
+  if (pr.status !== "open") return res.status(409).json({ error: `PR is already ${pr.status}` });
+  const signature = signaturePr(pr);
+  if (signature) return res.status(409).json({ error: `Your side already signed this, on ${signature.branch}.` });
+  if (req.body?.headSha !== pr.head_sha) {
+    return res.status(409).json({ error: "This pull request changed while you were signing. Reload the page and review it again." });
+  }
+
+  const sent: unknown[] = Array.isArray(req.body?.files) ? req.body.files : [];
+  const files = sent.map((f: any) => ({
+    path: typeof f?.path === "string" ? f.path : "",
+    content: Buffer.from(typeof f?.contentBase64 === "string" ? f.contentBase64 : "", "base64"),
+  }));
+  // A .docx is a zip file, which starts with "PK".
+  if (!files.length || files.some((f) => !/\.docx$/i.test(f.path) || f.content.toString("latin1", 0, 2) !== "PK")) {
+    return res.status(400).json({ error: "Signing needs the signed .docx documents." });
+  }
+  try {
+    res.status(201).json(signPr(pr.id, signer, files));
+  } catch (err) {
+    res.status(422).json({ error: (err as Error).message });
+  }
+});
 
 prsRouter.post<PrParams>("/:prId/reject", (req, res) => {
   const repo = reposRepo.get(req.params.repoId);

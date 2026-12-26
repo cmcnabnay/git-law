@@ -20,6 +20,12 @@ export function createApp() {
   // loadSession only reads the Cookie header, so it leaves the raw body alone.
   app.use("/repos", loadSession, gitHttpRouter);
 
+  // Signing uploads whole documents, well over the default JSON limit; only
+  // signed-in requests get the larger one.
+  const documentJson = express.json({ limit: "50mb" });
+  app.use("/api/repos/:repoId/prs/:prId/sign", loadSession, (req, res, next) =>
+    req.user ? documentJson(req, res, next) : next()
+  );
   app.use(express.json());
   app.use(loadSession);
 

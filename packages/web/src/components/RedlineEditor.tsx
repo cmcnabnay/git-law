@@ -20,6 +20,7 @@ export function RedlineEditor({
   onSave,
   onDirtyChange,
   page = false,
+  savedMessage = "Saved to the file on disk.",
 }: {
   changes: EditableChange[];
   /** `original` is the text the editor opened with (what the file holds). */
@@ -28,6 +29,8 @@ export function RedlineEditor({
   onDirtyChange?: (dirty: boolean) => void;
   /** Lay the text out on a white page, like Word, instead of in a box. */
   page?: boolean;
+  /** Shown after a successful Save. */
+  savedMessage?: string;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const originalRef = useRef<EditorContent>({ paragraphs: [], rows: [] });
@@ -217,7 +220,7 @@ export function RedlineEditor({
       await onSave(originalRef.current, edited);
       originalRef.current = edited;
       setDirty(false);
-      setMessage({ error: false, text: "Saved to the file on disk." });
+      setMessage({ error: false, text: savedMessage });
     } catch (e: any) {
       setMessage({ error: true, text: e.message });
     } finally {
