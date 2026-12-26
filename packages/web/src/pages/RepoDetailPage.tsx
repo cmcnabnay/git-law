@@ -4,6 +4,7 @@ import { api, type Repo, type PullRequest, type TreeEntry } from "../api/client.
 import { useSetRepoHeaderName } from "../context/repoHeader.js";
 import { useAuth } from "../context/auth.js";
 import { formatBytes, timeAgo } from "../format.js";
+import { PrStatusBadge } from "../components/PrStatusBadge.js";
 import { LocalPanel } from "../components/LocalPanel.js";
 import { PartiesPanel } from "../components/PartiesPanel.js";
 import { FsaFs, fsaRepo } from "../local/fsaFs.js";
@@ -13,10 +14,6 @@ import { cloneRepo, syncFromRemote } from "../local/localGit.js";
 type Tab = "local" | "remote" | "prs" | "parties" | "settings";
 
 const FSA_SUPPORTED = typeof window !== "undefined" && "showDirectoryPicker" in window;
-
-function StatusBadge({ status }: { status: PullRequest["status"] }) {
-  return <span className={`badge ${status}`}>{status}</span>;
-}
 
 function FileRow({ repo, refName, entry }: { repo: Repo; refName: string; entry: TreeEntry }) {
   const blobHref = `/repos/${repo.id}/blob?ref=${encodeURIComponent(refName)}&path=${encodeURIComponent(entry.path)}`;
@@ -347,7 +344,7 @@ export function RepoDetailPage() {
                   {pr.base_branch && pr.base_branch !== pr.target_branch ? ` · vs ${pr.base_branch}` : ""}
                 </div>
               </div>
-              <StatusBadge status={pr.status} />
+              <PrStatusBadge pr={pr} />
             </div>
           ))}
         </div>

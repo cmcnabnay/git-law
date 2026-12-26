@@ -67,7 +67,8 @@ function isRealCommit(sha: string): boolean {
   return VALID_SHA.test(sha) && !/^0+$/.test(sha);
 }
 
-/** Who wrote the PR, and who decides it (see negotiation.ts). */
+/** Who wrote the PR, who decides it (see negotiation.ts), and whether they
+ * have signed it. */
 function prSides(req: import("express").Request<any>, repo: Repo, pr: PullRequest) {
   const authorId = prAuthorId(repo, pr);
   const author = authorId ? usersRepo.get(authorId) : undefined;
@@ -77,6 +78,7 @@ function prSides(req: import("express").Request<any>, repo: Repo, pr: PullReques
     canReview: review.canReview,
     reviewers: review.reviewers,
     reviewNote: review.reason,
+    signed: signaturePr(pr) !== null,
   };
 }
 

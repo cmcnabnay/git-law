@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api, type PrDetail, type Repo } from "../api/client.js";
 import { RedlineDiffView } from "../components/RedlineDiffView.js";
+import { PrStatusBadge } from "../components/PrStatusBadge.js";
 import { SignPanel } from "../components/SignPanel.js";
 import { useSetRepoHeaderName } from "../context/repoHeader.js";
 import { useAuth } from "../context/auth.js";
@@ -161,7 +162,7 @@ export function PrDetailPage() {
           </button>
         )}
       </div>
-      <span className={`badge ${pr.status}`}>{pr.status}</span>{" "}
+      <PrStatusBadge pr={pr} />{" "}
       <span style={{ color: "var(--muted)", fontSize: 13 }}>
         opened by {pr.author ? `${pr.author.display_name} (${pr.author.username})` : (pr.author_email ?? "unknown")}
         {pr.reviewers && <> · decided by {pr.reviewers}</>}

@@ -71,6 +71,8 @@ export interface PullRequest {
   reviewers?: string;
   /** Why the signed-in account can't, when it can't. */
   reviewNote?: string | null;
+  /** Whether its reviewer has signed it (and that signature still stands). */
+  signed?: boolean;
   head_sha: string;
   base_sha: string;
   created_at: string;

@@ -447,6 +447,8 @@ async function main() {
   assert.equal(aliceSignDetail.signBranch, "bob_sign");
   const signedSource = await apiGet(`/api/repos/${repoId}/prs/${finalPr.id}`);
   assert.equal(signedSource.signature.id, aliceSignPr.id);
+  const signedInList = (await apiGet(`/api/repos/${repoId}/prs`)).filter((p: any) => p.signed).map((p: any) => p.branch);
+  assert.deepEqual(signedInList, ["final-terms"], "the list marks the signed PR, and only it");
 
   const bobBody = await signBody(aliceSignPr.head_sha, [...aliceSigned.slice(0, 3), "Party B: /s/ Bob"]);
   const bobSignPr = await apiPost(signUrl(aliceSignPr.id), bobBody, bobCookie);

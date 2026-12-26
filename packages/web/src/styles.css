@@ -7,6 +7,7 @@
   --accent: #2563eb;
   --danger: #dc2626;
   --success: #16a34a;
+  --signed: #7c3aed;
   --added-bg: #dcfce7;
   --added-fg: #166534;
   --removed-bg: #fee2e2;
@@ -25,6 +26,7 @@
     --accent: #60a5fa;
     --danger: #f87171;
     --success: #4ade80;
+    --signed: #a78bfa;
     --added-bg: #052e16;
     --added-fg: #86efac;
     --removed-bg: #450a0a;
@@ -195,6 +197,7 @@ input, textarea {
   border: 1px solid var(--border);
 }
 .badge.open { color: var(--accent); border-color: var(--accent); }
+.badge.signed { color: var(--signed); border-color: var(--signed); }
 .badge.merged { color: var(--success); border-color: var(--success); }
 .badge.rejected { color: var(--danger); border-color: var(--danger); }
 .badge.closed { color: var(--muted); border-color: var(--muted); }
